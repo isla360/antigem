@@ -37,7 +37,9 @@ enum class AppViewMode {
     NOTES,
     FILES,
     /** The Run screen: a folder's commands and their live output (runs keep going on other screens) */
-    RUN
+    RUN,
+    /** Private Space: passwords, API keys, 2FA and private notes, encrypted; composed only while shown */
+    PRIVATE_SPACE
 } 
 
 class MainActivity : ComponentActivity() {
@@ -121,6 +123,14 @@ class MainActivity : ComponentActivity() {
                 moveTaskToBack(true)
             }
         })
+
+        // Android 7-8 focus the first focusable view on their own (when the window opens and every time focus is
+        // cleared). Inside Compose that is the first text field on screen, e.g. the Browser's address bar, whose search
+        // panel and keyboard then open by themselves and come back after every Back. The plain content frame takes that
+        // focus instead, so nothing is focused until the user taps, as on Android 9+.
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) {
+            findViewById<android.view.View>(android.R.id.content).isFocusableInTouchMode = true
+        }
 
         setContent {
             val initialThemeMode = remember { chatViewModel.authPreferences.getThemeModeSync() }
@@ -211,6 +221,8 @@ class MainActivity : ComponentActivity() {
             // The page overview opens from a tap on the switcher's pill ("SWITCHER"), from its own pill ("OWN_PILL"), or is off
             val pageOverviewMode by switcherPrefs.pageOverviewMode
                 .collectAsState(initial = switcherPrefs.getPageOverviewModeSync())
+            val pageOverviewKeepScroll by switcherPrefs.pageOverviewKeepScroll
+                .collectAsState(initial = switcherPrefs.getPageOverviewKeepScrollSync())
             val switcherTapOpensOverview = pageOverviewMode == "SWITCHER"
             val overviewPillEnabled = pageOverviewMode == "OWN_PILL"
             val floatingSwitcherScale by switcherPrefs.floatingSwitcherScale
@@ -633,6 +645,19 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
 
+                                // Private Space (passwords, keys, private notes): composed only while it is the page shown, so nothing of
+                                // it exists off screen, and never pictured for the page overview (PageSnapshots skips it)
+                                if (currentViewMode == AppViewMode.PRIVATE_SPACE) {
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        ai.antigem.ui.privatespace.PrivateSpaceScreen(
+                                            onClose = {
+                                                currentViewMode =
+                                                    if (previousViewMode == AppViewMode.PRIVATE_SPACE) AppViewMode.CHAT else previousViewMode
+                                            }
+                                        )
+                                    }
+                                }
+
                                 // Floating App Switcher Across Whole App (always on; renders on top of Chat, IDE, Terminal, Browser)
                                 // Its Terminal needs a shell: SSH, server mode, or the local Linux tools (turned on here when
                                 // installed but off); without any, it offers to install the Linux tools instead.
@@ -699,6 +724,7 @@ class MainActivity : ComponentActivity() {
                                         "notes" -> AppViewMode.NOTES
                                         "files" -> AppViewMode.FILES
                                         "run" -> AppViewMode.RUN
+                                        "private" -> AppViewMode.PRIVATE_SPACE
                                         else -> null
                                     }
                                     when {
@@ -724,7 +750,8 @@ class MainActivity : ComponentActivity() {
                                     },
                                     // a tile held and dragged to a new place: the switcher's order (its panel and Settings follow)
                                     onReorder = { order -> chatViewModel.setFloatingSwitcherItems(order) },
-                                    onDismiss = { showPageOverview = false }
+                                    onDismiss = { showPageOverview = false },
+                                    keepScroll = pageOverviewKeepScroll
                                 )
                                 ai.antigem.ui.components.FloatingSwitcherWidget(
                                     currentViewMode = currentViewMode,
@@ -765,6 +792,10 @@ class MainActivity : ComponentActivity() {
                                     onNavigateToRun = {
                                         previousViewMode = currentViewMode
                                         currentViewMode = AppViewMode.RUN
+                                    },
+                                    onNavigateToPrivateSpace = {
+                                        previousViewMode = currentViewMode
+                                        currentViewMode = AppViewMode.PRIVATE_SPACE
                                     },
                                     onNavigateBack = switcherNavigateBack,
                                     onPositionSaved = { x, y ->
