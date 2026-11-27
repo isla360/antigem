@@ -136,25 +136,16 @@ fun IdeExecutionRunnerSheet(
     }
 
     fun sendKeyToTerminal(keyCode: Int, fallbackString: String) {
-        val tv = currentTerminalView ?: return
-        val currentSession = ptySession.terminalSession
-
-        val isCtrl = ctrlState != IdeKeyModifierState.OFF
-        val isAlt = altState != IdeKeyModifierState.OFF
-
-        val event = KeyEvent(
-            0L, 0L, KeyEvent.ACTION_DOWN, keyCode, 0,
-            (if (isCtrl) KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON else 0) or
-                    (if (isAlt) KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON else 0)
+        sendIdeTerminalKey(
+            tv = currentTerminalView,
+            ptySession = ptySession,
+            keyCode = keyCode,
+            fallbackString = fallbackString,
+            ctrlState = ctrlState,
+            altState = altState,
+            onConsumeOneShotCtrl = { ctrlState = IdeKeyModifierState.OFF },
+            onConsumeOneShotAlt = { altState = IdeKeyModifierState.OFF }
         )
-
-        val handled = tv.mClient?.onKeyDown(keyCode, event, currentSession) == true
-        if (!handled) {
-            ptySession.write(fallbackString)
-        }
-
-        if (ctrlState == IdeKeyModifierState.ONE_SHOT) ctrlState = IdeKeyModifierState.OFF
-        if (altState == IdeKeyModifierState.ONE_SHOT) altState = IdeKeyModifierState.OFF
     }
 
     Surface(
@@ -278,196 +269,495 @@ fun IdeExecutionRunnerSheet(
             }
 
             // Interactive Native Termux Terminal View
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .background(ai.antigem.theme.AppColors.terminalBg)
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            ) {
-                key(sessionKey) {
-                    AndroidView(
-                        factory = { ctx ->
-                            TerminalView(ctx, null).apply {
-                                setTextSize(terminalTextSize)
-                                isFocusable = true
-                                isFocusableInTouchMode = true
-                                addReadOutputA11yAction { a11yTranscript = it }
-
-                                setTerminalViewClient(object : TerminalViewClient {
-                                    override fun onScale(scale: Float): Float {
-                                        if (scale < 0.92f || scale > 1.08f) {
-                                            val doIncrease = scale > 1.0f
-                                            val newSize = if (doIncrease) terminalTextSize + 1 else terminalTextSize - 1
-                                            if (newSize in 16..60) {
-                                                terminalTextSize = newSize
-                                                this@apply.setTextSize(terminalTextSize)
-                                            }
-                                            return 1.0f
-                                        }
-                                        return scale
-                                    }
-
-                                    override fun onSingleTapUp(e: MotionEvent) {
-                                        this@apply.requestFocus()
-                                        val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                                        imm.showSoftInput(this@apply, 0)
-                                    }
-
-                                    override fun shouldBackButtonBeMappedToEscape(): Boolean = false
-                                    override fun shouldEnforceCharBasedInput(): Boolean = false
-                                    override fun shouldUseCtrlSpaceWorkaround(): Boolean = false
-                                    override fun isTerminalViewSelected(): Boolean = true
-                                    override fun copyModeChanged(copyMode: Boolean) {}
-
-                                    override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean {
-                                        val isCtrl = e.isCtrlPressed || ctrlState != IdeKeyModifierState.OFF
-                                        val isAlt = e.isAltPressed || altState != IdeKeyModifierState.OFF
-
-                                        if (isCtrl && keyCode == KeyEvent.KEYCODE_C) {
-                                            ptySession.write("\u0003")
-                                            if (ctrlState == IdeKeyModifierState.ONE_SHOT) ctrlState = IdeKeyModifierState.OFF
-                                            return true
-                                        }
-                                        return false
-                                    }
-
-                                    override fun onKeyUp(keyCode: Int, e: KeyEvent): Boolean = false
-                                    override fun onLongPress(event: MotionEvent): Boolean = false
-                                    override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean = false
-
-                                    override fun readControlKey(): Boolean = ctrlState != IdeKeyModifierState.OFF
-                                    override fun readAltKey(): Boolean = altState != IdeKeyModifierState.OFF
-                                    override fun readShiftKey(): Boolean = false
-                                    override fun readFnKey(): Boolean = false
-
-                                    override fun onEmulatorSet() {
-                                        post {
-                                            onScreenUpdated()
-                                            invalidate()
-                                        }
-                                    }
-
-                                    override fun logError(tag: String, message: String) {}
-                                    override fun logWarn(tag: String, message: String) {}
-                                    override fun logInfo(tag: String, message: String) {}
-                                    override fun logDebug(tag: String, message: String) {}
-                                    override fun logVerbose(tag: String, message: String) {}
-                                    override fun logStackTraceWithMessage(tag: String, message: String, e: Exception) {}
-                                    override fun logStackTrace(tag: String, e: Exception) {}
-                                })
-
-                                setTerminalInputListener(object : TerminalView.TerminalInputListener {
-                                    override fun onTerminalInput(text: String) {
-                                        ptySession.write(text)
-                                    }
-                                    override fun onTerminalInputCodePoint(prependEscape: Boolean, codePoint: Int) {
-                                        ptySession.writeCodePoint(prependEscape, codePoint)
-                                    }
-                                })
-
-                                setTerminalSizeListener { cols, rows, widthPx, heightPx ->
-                                    ptySession.updateSize(cols, rows, widthPx, heightPx)
-                                }
-
-                                attachSession(ptySession.terminalSession)
-                                currentTerminalView = this
-
-                                post {
-                                    requestFocus()
-                                    val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                                    imm.showSoftInput(this, 0)
-                                }
-                            }
-                        },
-                        update = { tv ->
-                            currentTerminalView = tv
-                            tv.setTextSize(terminalTextSize)
-                            tv.setTerminalInputListener(object : TerminalView.TerminalInputListener {
-                                override fun onTerminalInput(text: String) {
-                                    ptySession.write(text)
-                                }
-                                override fun onTerminalInputCodePoint(prependEscape: Boolean, codePoint: Int) {
-                                    ptySession.writeCodePoint(prependEscape, codePoint)
-                                }
-                            })
-                            tv.setTerminalSizeListener { cols, rows, widthPx, heightPx ->
-                                ptySession.updateSize(cols, rows, widthPx, heightPx)
-                            }
-                            if (tv.currentSession != ptySession.terminalSession) {
-                                tv.attachSession(ptySession.terminalSession)
-                            }
-                            tv.post {
-                                tv.onScreenUpdated()
-                                tv.invalidate()
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
+            IdeTerminalViewport(
+                sessionKey = sessionKey,
+                ptySession = ptySession,
+                terminalTextSize = terminalTextSize,
+                ctrlState = ctrlState,
+                altState = altState,
+                showKeyboardOnMount = true,
+                onTextSizeChange = { terminalTextSize = it },
+                onTerminalViewReady = { currentTerminalView = it },
+                onConsumeOneShotCtrl = { ctrlState = IdeKeyModifierState.OFF },
+                onReadOutputA11y = { a11yTranscript = it },
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            )
 
             // Bottom Extra Keys Bar (Quick access to terminal navigation)
-            Surface(
-                color = ai.antigem.theme.AppColors.editorBg,
-                border = BorderStroke(0.5.dp, ai.antigem.theme.AppColors.editorBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    IdeTermKey(label = "ESC", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
-                        sendKeyToTerminal(KeyEvent.KEYCODE_ESCAPE, "\u001B")
-                    }
-                    IdeTermKey(label = "TAB", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
-                        sendKeyToTerminal(KeyEvent.KEYCODE_TAB, "\t")
-                    }
-                    IdeTermKey(
-                        label = L.ide.executionRunner.ctrl,
-                        isActive = ctrlState != IdeKeyModifierState.OFF,
-                        isLocked = ctrlState == IdeKeyModifierState.LOCKED,
-                        modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn),
-                        onClick = {
-                            ctrlState = if (ctrlState == IdeKeyModifierState.OFF) IdeKeyModifierState.ONE_SHOT else IdeKeyModifierState.OFF
-                        },
-                        onLongClick = {
-                            ctrlState = if (ctrlState == IdeKeyModifierState.LOCKED) IdeKeyModifierState.OFF else IdeKeyModifierState.LOCKED
-                        }
-                    )
-                    IdeTermKey(
-                        label = L.ide.executionRunner.alt,
-                        isActive = altState != IdeKeyModifierState.OFF,
-                        isLocked = altState == IdeKeyModifierState.LOCKED,
-                        modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn),
-                        onClick = {
-                            altState = if (altState == IdeKeyModifierState.OFF) IdeKeyModifierState.ONE_SHOT else IdeKeyModifierState.OFF
-                        },
-                        onLongClick = {
-                            altState = if (altState == IdeKeyModifierState.LOCKED) IdeKeyModifierState.OFF else IdeKeyModifierState.LOCKED
-                        }
-                    )
-                    IdeTermKey(label = "↑", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
-                        sendKeyToTerminal(KeyEvent.KEYCODE_DPAD_UP, "\u001B[A")
-                    }
-                    IdeTermKey(label = "↓", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
-                        sendKeyToTerminal(KeyEvent.KEYCODE_DPAD_DOWN, "\u001B[B")
-                    }
-                    IdeTermKey(label = "←", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
-                        sendKeyToTerminal(KeyEvent.KEYCODE_DPAD_LEFT, "\u001B[D")
-                    }
-                    IdeTermKey(label = "→", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
-                        sendKeyToTerminal(KeyEvent.KEYCODE_DPAD_RIGHT, "\u001B[C")
-                    }
-                }
-            }
+            IdeExtraKeysBar(
+                ctrlState = ctrlState,
+                altState = altState,
+                talkBackOn = talkBackOn,
+                onCtrlChange = { ctrlState = it },
+                onAltChange = { altState = it },
+                onSendKey = ::sendKeyToTerminal
+            )
         }
 
         // TalkBack's "Read terminal output" (the terminal's actions menu)
         a11yTranscript?.let { text ->
             SelectTextSheet(text, onDismiss = { a11yTranscript = null }, title = L.components.a11y.terminalOutput, plainText = true)
+        }
+    }
+}
+
+/**
+ * Interactive terminal sheet backed by an existing [RunManager] entry.
+ * Disposing this composable keeps [entry]'s session running in the background.
+ */
+@Composable
+fun ManagedExecutionRunnerSheet(
+    entry: ai.antigem.data.run.RunEntry,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onMinimizeToBackground: () -> Unit,
+    onRestart: () -> Unit,
+    onStop: () -> Unit,
+    onCloseAndStop: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+
+    var terminalTextSize by remember { mutableIntStateOf((13 * density.density).toInt().coerceIn(16, 60)) }
+    var currentTerminalView by remember { mutableStateOf<TerminalView?>(null) }
+    var ctrlState by remember { mutableStateOf(IdeKeyModifierState.OFF) }
+    var altState by remember { mutableStateOf(IdeKeyModifierState.OFF) }
+    var a11yTranscript by remember { mutableStateOf<String?>(null) }
+    val talkBackOn = rememberTalkBackOn()
+
+    val ptySession = entry.session
+    val isExited by ptySession.isExited.collectAsState()
+    val isRunning = entry.status == ai.antigem.data.run.RunStatus.RUNNING && !isExited
+
+    // Keep RunManager as sole owner of entry.session lifecycle; only attach/detach UI listener here.
+    DisposableEffect(ptySession, currentTerminalView) {
+        val tv = currentTerminalView ?: return@DisposableEffect onDispose {}
+        val listener: () -> Unit = { tv.post { tv.onScreenUpdated(); tv.invalidate() } }
+        ptySession.addTextChangedListener(listener)
+        onDispose { ptySession.removeTextChangedListener(listener) }
+    }
+
+    var wasExpanded by remember { mutableStateOf(isExpanded) }
+    LaunchedEffect(isExpanded) {
+        if (wasExpanded && !isExpanded) {
+            currentTerminalView?.let { tv ->
+                tv.clearFocus()
+                val imm = tv.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.hideSoftInputFromWindow(tv.windowToken, 0)
+            }
+            focusManager.clearFocus(force = true)
+        }
+        wasExpanded = isExpanded
+    }
+
+    val dotColor = when {
+        isRunning -> ai.antigem.theme.AppColors.success
+        entry.status == ai.antigem.data.run.RunStatus.SUCCEEDED -> ai.antigem.theme.AppColors.success
+        entry.status == ai.antigem.data.run.RunStatus.FAILED -> ai.antigem.theme.AppColors.danger
+        entry.status == ai.antigem.data.run.RunStatus.STOPPED -> ai.antigem.theme.AppColors.editorMuted
+        else -> ai.antigem.theme.AppColors.danger
+    }
+
+    Surface(
+        color = ai.antigem.theme.AppColors.editorBg,
+        modifier = modifier.fillMaxSize()
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Header Bar
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ai.antigem.theme.AppColors.editorPanel)
+                    .border(BorderStroke(0.5.dp, ai.antigem.theme.AppColors.editorBorder))
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Column {
+                        Text(
+                            text = entry.name,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (isRunning) L.ide.executionRunner.runningCommand(entry.command) else L.ide.executionRunner.finishedExited,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = if (isRunning) ai.antigem.theme.AppColors.success else dotColor
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    // Expand / Collapse
+                    IconButton(
+                        onClick = onToggleExpand,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isExpanded) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            contentDescription = if (isExpanded) L.components.localTerminal.minimizeRestore else L.components.localTerminal.maximize,
+                            tint = Color.LightGray,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    // Minimize to background (keeps RunManager process running)
+                    IconButton(
+                        onClick = onMinimizeToBackground,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = L.chat.screen.minimizeToBubble,
+                            tint = ClaudeTerracotta,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    // Re-run / Restart
+                    IconButton(
+                        onClick = onRestart,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = L.common.restart,
+                            tint = Color.LightGray,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+
+                    // Stop / Interrupt
+                    IconButton(
+                        onClick = onStop,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Stop,
+                            contentDescription = L.common.stop,
+                            tint = if (isRunning) ai.antigem.theme.AppColors.danger else Color.DarkGray,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+
+                    // Close & Stop
+                    IconButton(
+                        onClick = onCloseAndStop,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = L.common.close,
+                            tint = Color.LightGray,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            IdeTerminalViewport(
+                sessionKey = "${entry.id}@${entry.startedAt}",
+                ptySession = ptySession,
+                terminalTextSize = terminalTextSize,
+                ctrlState = ctrlState,
+                altState = altState,
+                showKeyboardOnMount = isExpanded,
+                onTextSizeChange = { terminalTextSize = it },
+                onTerminalViewReady = { currentTerminalView = it },
+                onConsumeOneShotCtrl = { ctrlState = IdeKeyModifierState.OFF },
+                onReadOutputA11y = { a11yTranscript = it },
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            )
+
+            if (isExpanded) {
+                IdeExtraKeysBar(
+                    ctrlState = ctrlState,
+                    altState = altState,
+                    talkBackOn = talkBackOn,
+                    onCtrlChange = { ctrlState = it },
+                    onAltChange = { altState = it },
+                    onSendKey = { keyCode, fallbackString ->
+                        sendIdeTerminalKey(
+                            tv = currentTerminalView,
+                            ptySession = ptySession,
+                            keyCode = keyCode,
+                            fallbackString = fallbackString,
+                            ctrlState = ctrlState,
+                            altState = altState,
+                            onConsumeOneShotCtrl = { ctrlState = IdeKeyModifierState.OFF },
+                            onConsumeOneShotAlt = { altState = IdeKeyModifierState.OFF }
+                        )
+                    }
+                )
+            }
+        }
+
+        a11yTranscript?.let { text ->
+            SelectTextSheet(text, onDismiss = { a11yTranscript = null }, title = L.components.a11y.terminalOutput, plainText = true)
+        }
+    }
+}
+
+private fun sendIdeTerminalKey(
+    tv: TerminalView?,
+    ptySession: LocalPtySession,
+    keyCode: Int,
+    fallbackString: String,
+    ctrlState: IdeKeyModifierState,
+    altState: IdeKeyModifierState,
+    onConsumeOneShotCtrl: () -> Unit,
+    onConsumeOneShotAlt: () -> Unit
+) {
+    if (tv == null) return
+    val currentSession = ptySession.terminalSession
+
+    val isCtrl = ctrlState != IdeKeyModifierState.OFF
+    val isAlt = altState != IdeKeyModifierState.OFF
+
+    val event = KeyEvent(
+        0L, 0L, KeyEvent.ACTION_DOWN, keyCode, 0,
+        (if (isCtrl) KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON else 0) or
+            (if (isAlt) KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON else 0)
+    )
+
+    val handled = tv.mClient?.onKeyDown(keyCode, event, currentSession) == true
+    if (!handled) {
+        ptySession.write(fallbackString)
+    }
+
+    if (ctrlState == IdeKeyModifierState.ONE_SHOT) onConsumeOneShotCtrl()
+    if (altState == IdeKeyModifierState.ONE_SHOT) onConsumeOneShotAlt()
+}
+
+@Composable
+private fun IdeTerminalViewport(
+    sessionKey: String,
+    ptySession: LocalPtySession,
+    terminalTextSize: Int,
+    ctrlState: IdeKeyModifierState,
+    altState: IdeKeyModifierState,
+    showKeyboardOnMount: Boolean,
+    onTextSizeChange: (Int) -> Unit,
+    onTerminalViewReady: (TerminalView) -> Unit,
+    onConsumeOneShotCtrl: () -> Unit,
+    onReadOutputA11y: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val currentCtrlState by rememberUpdatedState(ctrlState)
+    val currentAltState by rememberUpdatedState(altState)
+    val currentTextSize by rememberUpdatedState(terminalTextSize)
+
+    Box(
+        modifier = modifier
+            .background(ai.antigem.theme.AppColors.terminalBg)
+            .padding(horizontal = 4.dp, vertical = 2.dp)
+    ) {
+        key(sessionKey) {
+            AndroidView(
+                factory = { ctx ->
+                    TerminalView(ctx, null).apply {
+                        setTextSize(currentTextSize)
+                        isFocusable = true
+                        isFocusableInTouchMode = true
+                        addReadOutputA11yAction(onReadOutputA11y)
+
+                        setTerminalViewClient(object : TerminalViewClient {
+                            override fun onScale(scale: Float): Float {
+                                if (scale < 0.92f || scale > 1.08f) {
+                                    val doIncrease = scale > 1.0f
+                                    val newSize = if (doIncrease) currentTextSize + 1 else currentTextSize - 1
+                                    if (newSize in 16..60) {
+                                        onTextSizeChange(newSize)
+                                        this@apply.setTextSize(newSize)
+                                    }
+                                    return 1.0f
+                                }
+                                return scale
+                            }
+
+                            override fun onSingleTapUp(e: MotionEvent) {
+                                this@apply.requestFocus()
+                                val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                                imm.showSoftInput(this@apply, 0)
+                            }
+
+                            override fun shouldBackButtonBeMappedToEscape(): Boolean = false
+                            override fun shouldEnforceCharBasedInput(): Boolean = false
+                            override fun shouldUseCtrlSpaceWorkaround(): Boolean = false
+                            override fun isTerminalViewSelected(): Boolean = true
+                            override fun copyModeChanged(copyMode: Boolean) {}
+
+                            override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean {
+                                val isCtrl = e.isCtrlPressed || currentCtrlState != IdeKeyModifierState.OFF
+
+                                if (isCtrl && keyCode == KeyEvent.KEYCODE_C) {
+                                    ptySession.write("\u0003")
+                                    if (currentCtrlState == IdeKeyModifierState.ONE_SHOT) onConsumeOneShotCtrl()
+                                    return true
+                                }
+                                return false
+                            }
+
+                            override fun onKeyUp(keyCode: Int, e: KeyEvent): Boolean = false
+                            override fun onLongPress(event: MotionEvent): Boolean = false
+                            override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean = false
+
+                            override fun readControlKey(): Boolean = currentCtrlState != IdeKeyModifierState.OFF
+                            override fun readAltKey(): Boolean = currentAltState != IdeKeyModifierState.OFF
+                            override fun readShiftKey(): Boolean = false
+                            override fun readFnKey(): Boolean = false
+
+                            override fun onEmulatorSet() {
+                                post {
+                                    onScreenUpdated()
+                                    invalidate()
+                                }
+                            }
+
+                            override fun logError(tag: String, message: String) {}
+                            override fun logWarn(tag: String, message: String) {}
+                            override fun logInfo(tag: String, message: String) {}
+                            override fun logDebug(tag: String, message: String) {}
+                            override fun logVerbose(tag: String, message: String) {}
+                            override fun logStackTraceWithMessage(tag: String, message: String, e: Exception) {}
+                            override fun logStackTrace(tag: String, e: Exception) {}
+                        })
+
+                        setTerminalInputListener(object : TerminalView.TerminalInputListener {
+                            override fun onTerminalInput(text: String) {
+                                ptySession.write(text)
+                            }
+                            override fun onTerminalInputCodePoint(prependEscape: Boolean, codePoint: Int) {
+                                ptySession.writeCodePoint(prependEscape, codePoint)
+                            }
+                        })
+
+                        setTerminalSizeListener { cols, rows, widthPx, heightPx ->
+                            ptySession.updateSize(cols, rows, widthPx, heightPx)
+                        }
+
+                        attachSession(ptySession.terminalSession)
+                        onTerminalViewReady(this)
+
+                        if (showKeyboardOnMount) {
+                            post {
+                                requestFocus()
+                                val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                                imm.showSoftInput(this, 0)
+                            }
+                        }
+                    }
+                },
+                update = { tv ->
+                    onTerminalViewReady(tv)
+                    tv.setTextSize(terminalTextSize)
+                    tv.setTerminalInputListener(object : TerminalView.TerminalInputListener {
+                        override fun onTerminalInput(text: String) {
+                            ptySession.write(text)
+                        }
+                        override fun onTerminalInputCodePoint(prependEscape: Boolean, codePoint: Int) {
+                            ptySession.writeCodePoint(prependEscape, codePoint)
+                        }
+                    })
+                    tv.setTerminalSizeListener { cols, rows, widthPx, heightPx ->
+                        ptySession.updateSize(cols, rows, widthPx, heightPx)
+                    }
+                    if (tv.currentSession != ptySession.terminalSession) {
+                        tv.attachSession(ptySession.terminalSession)
+                    }
+                    tv.post {
+                        tv.onScreenUpdated()
+                        tv.invalidate()
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+private fun IdeExtraKeysBar(
+    ctrlState: IdeKeyModifierState,
+    altState: IdeKeyModifierState,
+    talkBackOn: Boolean,
+    onCtrlChange: (IdeKeyModifierState) -> Unit,
+    onAltChange: (IdeKeyModifierState) -> Unit,
+    onSendKey: (Int, String) -> Unit
+) {
+    Surface(
+        color = ai.antigem.theme.AppColors.editorBg,
+        border = BorderStroke(0.5.dp, ai.antigem.theme.AppColors.editorBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            IdeTermKey(label = "ESC", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
+                onSendKey(KeyEvent.KEYCODE_ESCAPE, "\u001B")
+            }
+            IdeTermKey(label = "TAB", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
+                onSendKey(KeyEvent.KEYCODE_TAB, "\t")
+            }
+            IdeTermKey(
+                label = L.ide.executionRunner.ctrl,
+                isActive = ctrlState != IdeKeyModifierState.OFF,
+                isLocked = ctrlState == IdeKeyModifierState.LOCKED,
+                modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn),
+                onClick = {
+                    onCtrlChange(if (ctrlState == IdeKeyModifierState.OFF) IdeKeyModifierState.ONE_SHOT else IdeKeyModifierState.OFF)
+                },
+                onLongClick = {
+                    onCtrlChange(if (ctrlState == IdeKeyModifierState.LOCKED) IdeKeyModifierState.OFF else IdeKeyModifierState.LOCKED)
+                }
+            )
+            IdeTermKey(
+                label = L.ide.executionRunner.alt,
+                isActive = altState != IdeKeyModifierState.OFF,
+                isLocked = altState == IdeKeyModifierState.LOCKED,
+                modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn),
+                onClick = {
+                    onAltChange(if (altState == IdeKeyModifierState.OFF) IdeKeyModifierState.ONE_SHOT else IdeKeyModifierState.OFF)
+                },
+                onLongClick = {
+                    onAltChange(if (altState == IdeKeyModifierState.LOCKED) IdeKeyModifierState.OFF else IdeKeyModifierState.LOCKED)
+                }
+            )
+            IdeTermKey(label = "↑", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
+                onSendKey(KeyEvent.KEYCODE_DPAD_UP, "\u001B[A")
+            }
+            IdeTermKey(label = "↓", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
+                onSendKey(KeyEvent.KEYCODE_DPAD_DOWN, "\u001B[B")
+            }
+            IdeTermKey(label = "←", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
+                onSendKey(KeyEvent.KEYCODE_DPAD_LEFT, "\u001B[D")
+            }
+            IdeTermKey(label = "→", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
+                onSendKey(KeyEvent.KEYCODE_DPAD_RIGHT, "\u001B[C")
+            }
         }
     }
 }

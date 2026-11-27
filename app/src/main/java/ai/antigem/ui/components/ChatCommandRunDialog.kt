@@ -23,6 +23,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -34,53 +35,101 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import ai.antigem.data.run.RunManager
 import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.ui.ide.IdeExecutionRequest
-import ai.antigem.ui.ide.IdeExecutionRunnerSheet
+import ai.antigem.ui.ide.ManagedExecutionRunnerSheet
 import ai.antigem.i18n.L
 
 /**
- * Runs a chat bash command in a fresh interactive terminal over the chat. The user first sees (and can edit) the command;
- * Enter runs it. Closing the terminal destroys its session and everything still running in it.
+ * Runs a chat bash command via [RunManager] so it starts in a compact overlay, can be expanded for interactive
+ * editing, minimized back to compact mode, or sent to the background without stopping the running process.
  */
 @Composable
 fun ChatCommandRunDialog(command: String, onDismiss: () -> Unit) {
-    var request by remember { mutableStateOf<IdeExecutionRequest?>(null) }
-    val running = request
+    val context = LocalContext.current
+    val runs by RunManager.runs.collectAsState()
+    var runId by remember { mutableStateOf<String?>(null) }
+    var isExpanded by remember { mutableStateOf(false) }
+    val activeRun = runId?.let { id -> runs.find { it.id == id } }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (activeRun != null && isExpanded) {
+                isExpanded = false
+            } else {
+                onDismiss()
+            }
+        },
         properties = DialogProperties(
             dismissOnBackPress = true,
-            dismissOnClickOutside = running == null,
+            dismissOnClickOutside = activeRun == null || !isExpanded,
             usePlatformDefaultWidth = false
         )
     ) {
-        if (running != null) {
+        if (activeRun != null) {
+            val sizeModifier = if (isExpanded) {
+                Modifier.fillMaxWidth(0.97f).fillMaxHeight(0.92f)
+            } else {
+                Modifier.fillMaxWidth(0.95f).height(310.dp)
+            }
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = ai.antigem.theme.AppColors.editorBg,
                 border = BorderStroke(1.dp, ai.antigem.theme.AppColors.editorBorder),
-                modifier = Modifier
-                    .fillMaxWidth(0.97f)
-                    .fillMaxHeight(0.92f)
+                modifier = sizeModifier
                     .imePadding()
                     .clip(RoundedCornerShape(16.dp))
             ) {
-                IdeExecutionRunnerSheet(request = running, onClose = onDismiss)
+                ManagedExecutionRunnerSheet(
+                    entry = activeRun,
+                    isExpanded = isExpanded,
+                    onToggleExpand = { isExpanded = !isExpanded },
+                    onMinimizeToBackground = onDismiss,
+                    onRestart = { RunManager.restart(context, activeRun.id) },
+                    onStop = { RunManager.stop(activeRun.id) },
+                    onCloseAndStop = {
+                        RunManager.remove(activeRun.id)
+                        onDismiss()
+                    }
+                )
             }
         } else {
             CommandConfirmCard(
                 initial = command,
                 onCancel = onDismiss,
-                onRun = { cmd -> request = IdeExecutionRequest(profileName = L.components.chatCommandRun.chatCommand, command = cmd) }
+                onRunBackground = { cmd ->
+                    RunManager.start(
+                        context = context,
+                        name = L.components.chatCommandRun.chatCommand,
+                        command = cmd,
+                        folder = "",
+                        origin = "chat"
+                    )
+                    onDismiss()
+                },
+                onRun = { cmd ->
+                    val entry = RunManager.start(
+                        context = context,
+                        name = L.components.chatCommandRun.chatCommand,
+                        command = cmd,
+                        folder = "",
+                        origin = "chat"
+                    )
+                    runId = entry.id
+                    isExpanded = false
+                }
             )
         }
     }
 }
 
 @Composable
-private fun CommandConfirmCard(initial: String, onCancel: () -> Unit, onRun: (String) -> Unit) {
+private fun CommandConfirmCard(
+    initial: String,
+    onCancel: () -> Unit,
+    onRunBackground: (String) -> Unit,
+    onRun: (String) -> Unit
+) {
     var value by remember { mutableStateOf(TextFieldValue(initial, selection = TextRange(initial.length))) }
     val focusRequester = remember { FocusRequester() }
     val canRun = value.text.isNotBlank()
@@ -144,15 +193,18 @@ private fun CommandConfirmCard(initial: String, onCancel: () -> Unit, onRun: (St
                 }
             }
 
-            Text(
-                if (singleLine) L.components.chatCommandRun.pressEnterToRunClosingThe
-                else L.components.chatCommandRun.shiftEnterOrRunToStart,
-                fontSize = 11.sp,
-                color = ai.antigem.theme.AppColors.editorMuted
-            )
-
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onCancel) { Text(L.common.cancel, color = ai.antigem.theme.AppColors.editorMuted) }
+                Spacer(Modifier.width(6.dp))
+                OutlinedButton(
+                    onClick = { if (canRun) onRunBackground(value.text.trim()) },
+                    enabled = canRun,
+                    border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.5f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ClaudeTerracotta),
+                    contentPadding = PaddingValues(horizontal = 12.dp)
+                ) {
+                    Text(L.homescreen.settings.background)
+                }
                 Spacer(Modifier.width(6.dp))
                 Button(
                     onClick = run,

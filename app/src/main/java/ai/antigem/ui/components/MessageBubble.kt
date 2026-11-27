@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import coil.compose.AsyncImage
 import android.net.Uri
@@ -176,12 +177,16 @@ fun MessageBubble(
                         .clickable(onClickLabel = if (showUserActions) L.components.a11y.hideMessageActions else L.components.a11y.showMessageActions) { showUserActions = !showUserActions }
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
+                    val isUserRtl = remember(message.content) { isRtlText(message.content) }
                     SelectionContainer {
                         Text(
                             text = message.content,
                             fontSize = 15.sp,
                             lineHeight = 22.sp,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = LocalTextStyle.current.copy(
+                                textDirection = if (isUserRtl) TextDirection.Rtl else TextDirection.ContentOrLtr
+                            )
                         )
                     }
                 }
@@ -545,6 +550,7 @@ fun UserMessageBubble(
                     }
                 }
                 if (displayContent.isNotBlank() && !(audioAtts.isNotEmpty() && (displayContent == "Voice note" || displayContent == "Voice message"))) {
+                    val isUserRtl = remember(displayContent) { isRtlText(displayContent) }
                     Column {
                         SelectionContainer {
                             Text(
@@ -552,6 +558,9 @@ fun UserMessageBubble(
                                 fontSize = 15.sp,
                                 lineHeight = 22.sp,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                style = LocalTextStyle.current.copy(
+                                    textDirection = if (isUserRtl) TextDirection.Rtl else TextDirection.ContentOrLtr
+                                ),
                                 maxLines = if (isTextExpanded) Int.MAX_VALUE else 6,
                                 overflow = TextOverflow.Ellipsis,
                                 onTextLayout = { if (!isTextExpanded) isTextOverflowing = it.hasVisualOverflow }

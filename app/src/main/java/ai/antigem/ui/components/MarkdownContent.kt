@@ -82,6 +82,7 @@ import android.util.Log
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.Placeholder
@@ -100,7 +101,9 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.BrokenImage
@@ -255,7 +258,9 @@ fun MarkdownBlockView(
             StemBlockView(kind = block.kind, code = block.code, modifier = modifier)
         }
         is MarkdownBlock.Code -> {
-            CodeBlock(code = block.code, language = block.language, modifier = modifier)
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                CodeBlock(code = block.code, language = block.language, modifier = modifier)
+            }
         }
         is MarkdownBlock.Table -> {
             MarkdownTableView(table = block, modifier = modifier)
@@ -289,90 +294,105 @@ fun MarkdownBlockView(
                     color = if (block.level <= 3) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
                 ),
                 // TalkBack can jump from heading to heading
-                modifier = modifier.padding(top = topPad, bottom = bottomPad).semantics { heading() }
+                modifier = modifier.fillMaxWidth().padding(top = topPad, bottom = bottomPad).semantics { heading() }
             )
         }
         is MarkdownBlock.Bullet -> {
-            Row(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 2.dp)
-                    .padding(start = (block.indent * 14).dp),
-                verticalAlignment = Alignment.Top
+            val isRtl = remember(block.text) { isRtlText(block.text) }
+            CompositionLocalProvider(
+                LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LocalLayoutDirection.current
             ) {
-                Text(
-                    text = if (block.indent == 0) "• " else "◦ ",
-                    fontWeight = FontWeight.Bold,
-                    color = ClaudeTerracotta,
-                    fontSize = 14.sp,
-                    lineHeight = 21.sp,
-                    style = TextStyle(
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        lineHeightStyle = LineHeightStyle(
-                            alignment = LineHeightStyle.Alignment.Center,
-                            trim = LineHeightStyle.Trim.None
-                        )
-                    ),
-                    // the marker is no stop of its own for TalkBack ("bullet"); the item's text is
-                    modifier = Modifier.clearAndSetSemantics { }
-                )
-                FormattedInlineText(
-                    text = block.text,
-                    modifier = Modifier.weight(1f)
-                )
+                Row(
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                        .padding(start = (block.indent * 14).dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Text(
+                        text = if (block.indent == 0) "• " else "◦ ",
+                        fontWeight = FontWeight.Bold,
+                        color = ClaudeTerracotta,
+                        fontSize = 14.sp,
+                        lineHeight = 21.sp,
+                        style = TextStyle(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            lineHeightStyle = LineHeightStyle(
+                                alignment = LineHeightStyle.Alignment.Center,
+                                trim = LineHeightStyle.Trim.None
+                            )
+                        ),
+                        // the marker is no stop of its own for TalkBack ("bullet"); the item's text is
+                        modifier = Modifier.clearAndSetSemantics { }
+                    )
+                    FormattedInlineText(
+                        text = block.text,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
         is MarkdownBlock.Numbered -> {
-            Row(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 2.dp, horizontal = 2.dp)
-                    // one TalkBack stop: the number with the item's text
-                    .semantics(mergeDescendants = true) {},
-                verticalAlignment = Alignment.Top
+            val isRtl = remember(block.text) { isRtlText(block.text) }
+            CompositionLocalProvider(
+                LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LocalLayoutDirection.current
             ) {
-                Text(
-                    text = "${block.number} ",
-                    fontWeight = FontWeight.Bold,
-                    color = ClaudeTerracotta,
-                    fontSize = 13.5.sp,
-                    lineHeight = 21.sp,
-                    style = TextStyle(
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        lineHeightStyle = LineHeightStyle(
-                            alignment = LineHeightStyle.Alignment.Center,
-                            trim = LineHeightStyle.Trim.None
+                Row(
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp, horizontal = 2.dp)
+                        // one TalkBack stop: the number with the item's text
+                        .semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Text(
+                        text = "${block.number} ",
+                        fontWeight = FontWeight.Bold,
+                        color = ClaudeTerracotta,
+                        fontSize = 13.5.sp,
+                        lineHeight = 21.sp,
+                        style = TextStyle(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            lineHeightStyle = LineHeightStyle(
+                                alignment = LineHeightStyle.Alignment.Center,
+                                trim = LineHeightStyle.Trim.None
+                            )
                         )
                     )
-                )
-                FormattedInlineText(
-                    text = block.text,
-                    modifier = Modifier.weight(1f)
-                )
+                    FormattedInlineText(
+                        text = block.text,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
         is MarkdownBlock.Task -> {
-            Row(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 2.dp, horizontal = 2.dp)
-                    // one TalkBack stop: done / not done with the item's text
-                    .semantics(mergeDescendants = true) {},
-                verticalAlignment = Alignment.Top
+            val isRtl = remember(block.text) { isRtlText(block.text) }
+            CompositionLocalProvider(
+                LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LocalLayoutDirection.current
             ) {
-                Icon(
-                    imageVector = if (block.isChecked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-                    contentDescription = if (block.isChecked) L.components.markdown.completed else L.components.markdown.incomplete,
-                    tint = if (block.isChecked) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                    modifier = Modifier
-                        .padding(top = 1.5.dp, end = 6.dp)
-                        .size(17.dp)
-                )
-                FormattedInlineText(
-                    text = block.text,
-                    isStrikethrough = block.isChecked,
-                    modifier = Modifier.weight(1f)
-                )
+                Row(
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp, horizontal = 2.dp)
+                        // one TalkBack stop: done / not done with the item's text
+                        .semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Icon(
+                        imageVector = if (block.isChecked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                        contentDescription = if (block.isChecked) L.components.markdown.completed else L.components.markdown.incomplete,
+                        tint = if (block.isChecked) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                        modifier = Modifier
+                            .padding(top = 1.5.dp, end = 6.dp)
+                            .size(17.dp)
+                    )
+                    FormattedInlineText(
+                        text = block.text,
+                        isStrikethrough = block.isChecked,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
         is MarkdownBlock.Alert -> {
@@ -383,25 +403,30 @@ fun MarkdownBlockView(
         }
 
         is MarkdownBlock.Blockquote -> {
-            Surface(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 5.dp),
-                shape = RoundedCornerShape(6.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+            val isRtl = remember(block.text) { isRtlText(block.text) }
+            CompositionLocalProvider(
+                LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LocalLayoutDirection.current
             ) {
-                Row(modifier = Modifier.height(IntrinsicSize.Min)) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .width(4.dp)
-                            .background(ClaudeTerracotta)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    FormattedInlineText(
-                        text = block.text,
-                        modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp)
-                    )
+                Surface(
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 5.dp),
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                ) {
+                    Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .width(4.dp)
+                                .background(ClaudeTerracotta)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        FormattedInlineText(
+                            text = block.text,
+                            modifier = Modifier.weight(1f).padding(vertical = 7.dp, horizontal = 4.dp)
+                        )
+                    }
                 }
             }
         }
@@ -415,7 +440,7 @@ fun MarkdownBlockView(
         is MarkdownBlock.Paragraph -> {
             FormattedInlineText(
                 text = block.text,
-                modifier = modifier.padding(vertical = 3.dp)
+                modifier = modifier.fillMaxWidth().padding(vertical = 3.dp)
             )
         }
     }
@@ -474,54 +499,61 @@ fun MarkdownAlertView(
     }
 
     val displayTitle = alert.title ?: style.defaultTitle
+    val isRtl = remember(alert.text, alert.title) {
+        isRtlText(alert.text) || (alert.title != null && isRtlText(alert.title))
+    }
 
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 5.dp),
-        shape = RoundedCornerShape(8.dp),
-        color = if (isDark) style.darkBg else style.lightBg,
-        border = BorderStroke(1.dp, style.accentColor.copy(alpha = if (isDark) 0.35f else 0.25f))
+    CompositionLocalProvider(
+        LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LocalLayoutDirection.current
     ) {
-        Row(modifier = Modifier.height(IntrinsicSize.Min)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .width(4.dp)
-                    .background(style.accentColor)
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(bottom = if (alert.text.isNotBlank()) 4.dp else 0.dp)
+        Surface(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(vertical = 5.dp),
+            shape = RoundedCornerShape(8.dp),
+            color = if (isDark) style.darkBg else style.lightBg,
+            border = BorderStroke(1.dp, style.accentColor.copy(alpha = if (isDark) 0.35f else 0.25f))
+        ) {
+            Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .width(4.dp)
+                        .background(style.accentColor)
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Icon(
-                        imageVector = style.icon,
-                        // the title next to it says it (it was read twice)
-                        contentDescription = null,
-                        tint = style.accentColor,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = displayTitle,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = style.accentColor,
-                        letterSpacing = 0.3.sp,
-                        modifier = Modifier.semantics { heading() }
-                    )
-                }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = if (alert.text.isNotBlank()) 4.dp else 0.dp)
+                    ) {
+                        Icon(
+                            imageVector = style.icon,
+                            // the title next to it says it (it was read twice)
+                            contentDescription = null,
+                            tint = style.accentColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = displayTitle,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = style.accentColor,
+                            letterSpacing = 0.3.sp,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                    }
 
-                if (alert.text.isNotBlank()) {
-                    FormattedInlineText(
-                        text = alert.text,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (alert.text.isNotBlank()) {
+                        FormattedInlineText(
+                            text = alert.text,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         }
@@ -1359,29 +1391,34 @@ fun MarkdownDetailsView(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // TalkBack: "Expanded" / "Collapsed", and "double-tap to expand / collapse"
-                    .semantics { stateDescription = if (isExpanded) L.components.a11y.expanded else L.components.a11y.collapsed }
-                    .clickable(onClickLabel = if (isExpanded) L.common.collapse else L.common.expand) { isExpanded = !isExpanded }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+            val isSummaryRtl = remember(details.summary) { isRtlText(details.summary) }
+            CompositionLocalProvider(
+                LocalLayoutDirection provides if (isSummaryRtl) LayoutDirection.Rtl else LocalLayoutDirection.current
             ) {
-                Icon(
-                    imageVector = Icons.Default.ExpandMore,
-                    // the row says Expanded / Collapsed
-                    contentDescription = null,
-                    tint = ClaudeTerracotta,
+                Row(
                     modifier = Modifier
-                        .size(20.dp)
-                        .rotate(rotationAngle)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                FormattedInlineText(
-                    text = details.summary,
-                    modifier = Modifier.weight(1f)
-                )
+                        .fillMaxWidth()
+                        // TalkBack: "Expanded" / "Collapsed", and "double-tap to expand / collapse"
+                        .semantics { stateDescription = if (isExpanded) L.components.a11y.expanded else L.components.a11y.collapsed }
+                        .clickable(onClickLabel = if (isExpanded) L.common.collapse else L.common.expand) { isExpanded = !isExpanded }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ExpandMore,
+                        // the row says Expanded / Collapsed
+                        contentDescription = null,
+                        tint = ClaudeTerracotta,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .rotate(rotationAngle)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    FormattedInlineText(
+                        text = details.summary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
 
             AnimatedVisibility(
@@ -2155,89 +2192,37 @@ fun MarkdownTableView(
         val tableTotalWidth = remember(finalWidths, numCols) {
             finalWidths.fold(0.dp) { acc, dp -> acc + dp } + (numCols - 1).coerceAtLeast(0).dp
         }
+        val tableIsRtl = remember(normalizedHeaders, normalizedRows) {
+            normalizedHeaders.any(::isRtlText) || normalizedRows.any { row -> row.any(::isRtlText) }
+        }
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
+        CompositionLocalProvider(
+            LocalLayoutDirection provides if (tableIsRtl) LayoutDirection.Rtl else LocalLayoutDirection.current
         ) {
-            val dividerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
-
-            Column(
-                modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .width(tableTotalWidth)
-                    .then(
-                        if (talkBackOn) Modifier.semantics {
-                            collectionInfo = CollectionInfo(rowCount = cachedRows.size + 1, columnCount = numCols)
-                        } else Modifier
-                    )
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
             ) {
-                // Table Header Row
-                Row(
+                val dividerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min)
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
+                        .horizontalScroll(rememberScrollState())
+                        .width(tableTotalWidth)
+                        .then(
+                            if (talkBackOn) Modifier.semantics {
+                                collectionInfo = CollectionInfo(rowCount = cachedRows.size + 1, columnCount = numCols)
+                            } else Modifier
+                        )
                 ) {
-                    cachedHeaders.forEachIndexed { colIdx, headerResult ->
-                        if (colIdx > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .width(1.dp)
-                                    .background(dividerColor)
-                            )
-                        }
-
-                        val colWidth = finalWidths.getOrElse(colIdx) { 100.dp }
-                        val alignment = table.alignments.getOrElse(colIdx) { TableAlignment.LEFT }
-                        val textAlign = when (alignment) {
-                            TableAlignment.CENTER -> TextAlign.Center
-                            TableAlignment.RIGHT -> TextAlign.End
-                            TableAlignment.LEFT -> TextAlign.Start
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .width(colWidth)
-                                .fillMaxHeight()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.TopStart
-                        ) {
-                            Text(
-                                text = headerResult.annotatedString,
-                                inlineContent = headerResult.inlineContent,
-                                modifier = Modifier.fillMaxWidth().then(
-                                    if (talkBackOn) Modifier.semantics {
-                                        heading()
-                                        collectionItemInfo = CollectionItemInfo(rowIndex = 0, rowSpan = 1, columnIndex = colIdx, columnSpan = 1)
-                                    } else Modifier
-                                ),
-                                style = TextStyle(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    textAlign = textAlign
-                                )
-                            )
-                        }
-                    }
-                }
-
-                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
-
-                // Table Data Rows
-                cachedRows.forEachIndexed { rowIdx, rowCells ->
+                    // Table Header Row
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(IntrinsicSize.Min)
-                            .background(
-                                if (rowIdx % 2 == 0) Color.Transparent
-                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f)
-                            )
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
                     ) {
-                        rowCells.forEachIndexed { colIdx, cellResult ->
+                        cachedHeaders.forEachIndexed { colIdx, headerResult ->
                             if (colIdx > 0) {
                                 Box(
                                     modifier = Modifier
@@ -2254,35 +2239,98 @@ fun MarkdownTableView(
                                 TableAlignment.RIGHT -> TextAlign.End
                                 TableAlignment.LEFT -> TextAlign.Start
                             }
+                            val isHeaderRtl = isRtlText(normalizedHeaders.getOrElse(colIdx) { "" })
 
                             Box(
                                 modifier = Modifier
                                     .width(colWidth)
                                     .fillMaxHeight()
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 contentAlignment = Alignment.TopStart
                             ) {
                                 Text(
-                                    text = cellResult.annotatedString,
-                                    inlineContent = cellResult.inlineContent,
+                                    text = headerResult.annotatedString,
+                                    inlineContent = headerResult.inlineContent,
                                     modifier = Modifier.fillMaxWidth().then(
                                         if (talkBackOn) Modifier.semantics {
-                                            collectionItemInfo = CollectionItemInfo(rowIndex = rowIdx + 1, rowSpan = 1, columnIndex = colIdx, columnSpan = 1)
+                                            heading()
+                                            collectionItemInfo = CollectionItemInfo(rowIndex = 0, rowSpan = 1, columnIndex = colIdx, columnSpan = 1)
                                         } else Modifier
                                     ),
                                     style = TextStyle(
+                                        fontWeight = FontWeight.Bold,
                                         fontSize = 13.sp,
-                                        lineHeight = 19.sp,
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        textAlign = textAlign
+                                        textAlign = textAlign,
+                                        textDirection = if (isHeaderRtl) TextDirection.Rtl else TextDirection.ContentOrLtr
                                     )
                                 )
                             }
                         }
                     }
 
-                    if (rowIdx < cachedRows.size - 1) {
-                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
+
+                    // Table Data Rows
+                    cachedRows.forEachIndexed { rowIdx, rowCells ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
+                                .background(
+                                    if (rowIdx % 2 == 0) Color.Transparent
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f)
+                                )
+                        ) {
+                            rowCells.forEachIndexed { colIdx, cellResult ->
+                                if (colIdx > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .width(1.dp)
+                                            .background(dividerColor)
+                                    )
+                                }
+
+                                val colWidth = finalWidths.getOrElse(colIdx) { 100.dp }
+                                val alignment = table.alignments.getOrElse(colIdx) { TableAlignment.LEFT }
+                                val textAlign = when (alignment) {
+                                    TableAlignment.CENTER -> TextAlign.Center
+                                    TableAlignment.RIGHT -> TextAlign.End
+                                    TableAlignment.LEFT -> TextAlign.Start
+                                }
+                                val isCellRtl = isRtlText(normalizedRows.getOrNull(rowIdx)?.getOrNull(colIdx).orEmpty())
+
+                                Box(
+                                    modifier = Modifier
+                                        .width(colWidth)
+                                        .fillMaxHeight()
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    contentAlignment = Alignment.TopStart
+                                ) {
+                                    Text(
+                                        text = cellResult.annotatedString,
+                                        inlineContent = cellResult.inlineContent,
+                                        modifier = Modifier.fillMaxWidth().then(
+                                            if (talkBackOn) Modifier.semantics {
+                                                collectionItemInfo = CollectionItemInfo(rowIndex = rowIdx + 1, rowSpan = 1, columnIndex = colIdx, columnSpan = 1)
+                                            } else Modifier
+                                        ),
+                                        style = TextStyle(
+                                            fontSize = 13.sp,
+                                            lineHeight = 19.sp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            textAlign = textAlign,
+                                            textDirection = if (isCellRtl) TextDirection.Rtl else TextDirection.ContentOrLtr
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        if (rowIdx < cachedRows.size - 1) {
+                            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                        }
                     }
                 }
             }
@@ -2368,6 +2416,61 @@ private val INLINE_MARKDOWN_PATTERN: Pattern = Pattern.compile(
     Pattern.DOTALL or Pattern.CASE_INSENSITIVE
 )
 
+private val RTL_STRIP_INLINE_CODE = Regex("""`[^`\n]+`""")
+private val RTL_STRIP_LINK_URL = Regex("""\]\([^)]*\)""")
+private val RTL_STRIP_BARE_URL = Regex("""(?:https?|file|conversation)://\S+""")
+
+private fun isStrongRtl(ch: Char): Boolean {
+    val dir = Character.getDirectionality(ch)
+    return dir == Character.DIRECTIONALITY_RIGHT_TO_LEFT ||
+        dir == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC
+}
+
+private fun isStrongLtr(ch: Char): Boolean =
+    Character.getDirectionality(ch) == Character.DIRECTIONALITY_LEFT_TO_RIGHT
+
+internal fun isRtlText(text: String): Boolean {
+    var hasAnyRtl = false
+    for (i in 0 until text.length) {
+        if (isStrongRtl(text[i])) {
+            hasAnyRtl = true
+            break
+        }
+    }
+    if (!hasAnyRtl) return false
+
+    val prose = text
+        .replace(RTL_STRIP_INLINE_CODE, " ")
+        .replace(RTL_STRIP_LINK_URL, "]")
+        .replace(RTL_STRIP_BARE_URL, " ")
+
+    var firstStrongRtl: Boolean? = null
+    var rtlCount = 0
+    var ltrCount = 0
+    for (i in 0 until prose.length) {
+        val ch = prose[i]
+        when {
+            isStrongRtl(ch) -> {
+                if (firstStrongRtl == null) firstStrongRtl = true
+                rtlCount++
+            }
+            isStrongLtr(ch) -> {
+                if (firstStrongRtl == null) firstStrongRtl = false
+                ltrCount++
+            }
+        }
+    }
+    return rtlCount > 0 && (firstStrongRtl == true || rtlCount * 2 >= ltrCount)
+}
+
+private fun isolateLtr(token: String, inRtl: Boolean): String {
+    if (!inRtl) return token
+    for (i in 0 until token.length) {
+        if (isStrongRtl(token[i])) return token
+    }
+    return "\u2066$token\u2069"
+}
+
 object MarkdownTextCache {
     /** Room for formatted text, in estimated bytes: thousands of normal paragraphs, few giant ones. */
     private const val MAX_BYTES = 8 * 1024 * 1024
@@ -2446,13 +2549,21 @@ fun FormattedInlineText(
     val result = remember(text, isStrikethrough, isDark, density, fileLinkHandler) {
         MarkdownTextCache.getOrCompute(text, isStrikethrough, isDark, density, fileLinkHandler)
     }
+    val isRtl = remember(text) { isRtlText(text) }
+    val resolvedStyle = remember(style, isRtl) {
+        style.copy(textDirection = if (isRtl) TextDirection.Rtl else TextDirection.ContentOrLtr)
+    }
 
-    Text(
-        text = result.annotatedString,
-        inlineContent = result.inlineContent,
-        style = style,
-        modifier = modifier
-    )
+    CompositionLocalProvider(
+        LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LocalLayoutDirection.current
+    ) {
+        Text(
+            text = result.annotatedString,
+            inlineContent = result.inlineContent,
+            style = resolvedStyle,
+            modifier = modifier
+        )
+    }
 }
 
 private fun appendFormattedContent(
@@ -2462,7 +2573,8 @@ private fun appendFormattedContent(
     density: Density?,
     fileLinkHandler: FileLinkHandler?,
     inlineContentMap: MutableMap<String, InlineTextContent>,
-    depth: Int
+    depth: Int,
+    inRtl: Boolean = false
 ) {
     if (depth >= 3 || (!content.contains('[') && !content.contains('<') && !content.contains('`') &&
         !content.contains('$') && !content.contains('*') && !content.contains('_') &&
@@ -2477,7 +2589,8 @@ private fun appendFormattedContent(
         isDark = isDark,
         density = density,
         fileLinkHandler = fileLinkHandler,
-        depth = depth + 1
+        depth = depth + 1,
+        inRtl = inRtl
     )
     builder.append(nested.annotatedString)
     inlineContentMap.putAll(nested.inlineContent)
@@ -2489,7 +2602,8 @@ private fun buildRichAnnotatedString(
     isDark: Boolean = false,
     density: Density? = null,
     fileLinkHandler: FileLinkHandler? = null,
-    depth: Int = 0
+    depth: Int = 0,
+    inRtl: Boolean = isRtlText(text)
 ): FormattedInlineResult {
     val t0 = System.nanoTime()
     val builder = AnnotatedString.Builder()
@@ -2582,7 +2696,7 @@ private fun buildRichAnnotatedString(
                         background = ClaudeTerracotta.copy(alpha = 0.12f)
                     )
                 )
-                builder.append(" $displayLabel ")
+                builder.append(" ${isolateLtr(displayLabel, inRtl)} ")
                 builder.pop()
                 builder.pop()
             } else {
@@ -2594,7 +2708,7 @@ private fun buildRichAnnotatedString(
                         textDecoration = TextDecoration.Underline
                     )
                 )
-                builder.append(linkTitle)
+                builder.append(isolateLtr(linkTitle, inRtl))
                 builder.pop()
                 builder.pop()
             }
@@ -2653,7 +2767,7 @@ private fun buildRichAnnotatedString(
                         background = ClaudeTerracotta.copy(alpha = 0.12f)
                     )
                 )
-                builder.append(" $displayLabel ")
+                builder.append(" ${isolateLtr(displayLabel, inRtl)} ")
                 builder.pop()
                 builder.pop()
             } else {
@@ -2665,7 +2779,7 @@ private fun buildRichAnnotatedString(
                         textDecoration = TextDecoration.Underline
                     )
                 )
-                builder.append(linkTitle)
+                builder.append(isolateLtr(linkTitle, inRtl))
                 builder.pop()
                 builder.pop()
             }
@@ -2713,7 +2827,7 @@ private fun buildRichAnnotatedString(
                     background = ClaudeTerracotta.copy(alpha = 0.12f)
                 )
             )
-            builder.append(" $fileName ")
+            builder.append(" ${isolateLtr(fileName, inRtl)} ")
             builder.pop()
             builder.pop()
         } else if ((fullMatch.startsWith("`") && fullMatch.endsWith("`")) || fullMatch.startsWith("<code", ignoreCase = true)) {
@@ -2747,7 +2861,7 @@ private fun buildRichAnnotatedString(
                         fontSize = 12.5.sp
                     )
                 )
-                builder.append(" $codeContent ")
+                builder.append(" ${isolateLtr(codeContent, inRtl)} ")
                 builder.pop()
             } else {
                 builder.pushStyle(
@@ -2759,7 +2873,7 @@ private fun buildRichAnnotatedString(
                         fontSize = 12.5.sp
                     )
                 )
-                builder.append(" $codeContent ")
+                builder.append(" ${isolateLtr(codeContent, inRtl)} ")
                 builder.pop()
             }
         } else if ((fullMatch.startsWith("$") && fullMatch.endsWith("$") && fullMatch.length > 2) || (fullMatch.startsWith("\\(") && fullMatch.endsWith("\\)"))) {
@@ -2830,67 +2944,67 @@ private fun buildRichAnnotatedString(
             // Bold Italic ***...***
             val content = fullMatch.removeSurrounding("***")
             builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth, inRtl)
             builder.pop()
         } else if (fullMatch.startsWith("___") && fullMatch.endsWith("___") && fullMatch.length >= 6) {
             // Bold Italic ___...___
             val content = fullMatch.removeSurrounding("___")
             builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth, inRtl)
             builder.pop()
         } else if (fullMatch.startsWith("**") && fullMatch.endsWith("**") && fullMatch.length >= 4) {
             // Bold **...**
             val content = fullMatch.removeSurrounding("**")
             builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth, inRtl)
             builder.pop()
         } else if (fullMatch.startsWith("__") && fullMatch.endsWith("__") && fullMatch.length >= 4) {
             // Bold __...__
             val content = fullMatch.removeSurrounding("__")
             builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth, inRtl)
             builder.pop()
         } else if (fullMatch.startsWith("<b", ignoreCase = true) || fullMatch.startsWith("<strong", ignoreCase = true)) {
             // HTML Bold <b>...</b> or <strong>...</strong>
             val content = fullMatch.replace(Regex("<[^>]+>"), "")
             builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth, inRtl)
             builder.pop()
         } else if (fullMatch.startsWith("~~") && fullMatch.endsWith("~~") && fullMatch.length >= 4) {
             // Strikethrough ~~...~~
             val content = fullMatch.removeSurrounding("~~")
             builder.pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = Color.Gray))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth, inRtl)
             builder.pop()
         } else if (fullMatch.startsWith("<u", ignoreCase = true)) {
             // HTML Underline <u>...</u>
             val content = fullMatch.replace(Regex("<[^>]+>"), "")
             builder.pushStyle(SpanStyle(textDecoration = TextDecoration.Underline))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth, inRtl)
             builder.pop()
         } else if (fullMatch.startsWith("*") && fullMatch.endsWith("*") && fullMatch.length >= 2) {
             // Italic *...*
             val content = fullMatch.removeSurrounding("*")
             builder.pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth, inRtl)
             builder.pop()
         } else if (fullMatch.startsWith("_") && fullMatch.endsWith("_") && fullMatch.length >= 2) {
             // Italic _..._
             val content = fullMatch.removeSurrounding("_")
             builder.pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth, inRtl)
             builder.pop()
         } else if (fullMatch.startsWith("<i", ignoreCase = true) || fullMatch.startsWith("<em", ignoreCase = true)) {
             // HTML Italic <i>...</i> or <em>...</em>
             val content = fullMatch.replace(Regex("<[^>]+>"), "")
             builder.pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth, inRtl)
             builder.pop()
         } else if (fullMatch.startsWith("<s", ignoreCase = true) || fullMatch.startsWith("<del", ignoreCase = true) || fullMatch.startsWith("<strike", ignoreCase = true)) {
             // HTML Strikethrough <s>, <del>, <strike>
             val content = fullMatch.replace(Regex("<[^>]+>"), "")
             builder.pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = Color.Gray))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth, inRtl)
             builder.pop()
         } else if (fullMatch.startsWith("<kbd", ignoreCase = true)) {
             // HTML Keyboard Key <kbd>key</kbd>

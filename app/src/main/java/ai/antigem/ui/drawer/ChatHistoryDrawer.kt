@@ -666,7 +666,8 @@ fun ChatHistoryDrawer(
     ModalDrawerSheet(
         modifier = modifier.fillMaxWidth(0.82f),
         drawerContainerColor = MaterialTheme.colorScheme.surface,
-        drawerTonalElevation = 0.dp
+        drawerTonalElevation = 0.dp,
+        windowInsets = DrawerDefaults.windowInsets.union(WindowInsets.ime)
     ) {
         Column(
             modifier = Modifier
