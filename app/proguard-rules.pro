@@ -104,3 +104,9 @@
 # one class, so redrawing "the Chats widgets" drew every AntiGem widget as Chats. Keep each one whole and named.
 -keep class * extends androidx.glance.appwidget.GlanceAppWidget { <init>(); }
 -keep class * implements androidx.glance.appwidget.action.ActionCallback { <init>(); }
+
+# Jarvis 3D WebView companion & JS interface
+-keep class ai.antigem.ui.avatar3d.** { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

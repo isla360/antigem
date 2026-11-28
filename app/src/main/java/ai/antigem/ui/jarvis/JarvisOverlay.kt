@@ -140,6 +140,7 @@ fun JarvisOverlay() {
     val quiet by JarvisPreferences.quietMode.state.collectAsState()
     // "chat only": no floating button; it shows up only to carry a notice (a Jarvis chat waits for an approval…)
     val voiceOn by JarvisPreferences.voiceAssistant.state.collectAsState()
+    val use3d by JarvisPreferences.avatar3dEnabled.state.collectAsState()
 
     var level by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(phase) {
@@ -185,6 +186,11 @@ fun JarvisOverlay() {
     }
     val activeTasks = tasks.count { it.active }
     val attention = mcpProblem || tasks.any { it.state.needsUser }
+
+    if (use3d && voiceOn) {
+        ai.antigem.ui.avatar3d.Jarvis3DInAppOverlay(onTalk = onTap, onNoticeAction = onNoticeAction)
+        return
+    }
 
     if (style == "fullscreen" && expanded) {
         FullScreenJarvis(phase, level, steps, line, showTranscript, showActivity, sendProgress, holding, autoNow, quiet, onTap)

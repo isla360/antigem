@@ -252,6 +252,7 @@ object JarvisController {
         // the microphone is never open after a restart until the user starts it again
         JarvisPreferences.handsFree.set(false)
         JarvisTasks.start(application, scope)
+        ai.antigem.data.avatar3d.JarvisCompanionBrain.attach(app)
         scope.launch { pollLoop() }
         scope.launch { sendLoop() }
         scope.launch { permissionLoop() }
@@ -575,6 +576,7 @@ object JarvisController {
         showNotice(L.jarvis.controller.jarvisAppToolsJarvisMcpAre(agentLabel()), "setup")
         addLog("Jarvis", L.jarvis.controller.myAppToolsArentConnected)
         speakOut(L.jarvis.controller.myAppToolsArentConnectedYet)
+        if (attached) ai.antigem.data.avatar3d.JarvisAutoHeal.onMcpMissingDetected(app)
     }
 
     // ------------------------------------------------------------------ questions the agents ask (AskUserQuestion)

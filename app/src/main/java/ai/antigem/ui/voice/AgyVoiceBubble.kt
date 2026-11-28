@@ -102,6 +102,12 @@ object AgyVoiceBubble : LifecycleOwner, SavedStateRegistryOwner {
     }
 
     private fun follow(st: AgyVoiceCall.State, on: Boolean, appVisible: Boolean) {
+        if (ai.antigem.data.avatar3d.JarvisCompanionBrain.liveCallOwnedByJarvis.value &&
+            ai.antigem.data.jarvis.JarvisPreferences.avatar3dEnabled.value
+        ) {
+            hide()
+            return
+        }
         if (st.active && st.startedAtWall != callKey) {
             // a new call
             callKey = st.startedAtWall

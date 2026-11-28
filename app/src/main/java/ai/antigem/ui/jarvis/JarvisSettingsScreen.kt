@@ -654,6 +654,25 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     val transcript by P.showTranscript.state.collectAsState()
                     JSwitch(L.jarvis.settings.showWhatJarvisHeardAndSaid, null, transcript) { P.showTranscript.set(it) }
                 }
+                val avatarStrings = ai.antigem.ui.avatar3d.rememberAvatarStrings()
+                JCard(cardBg, cardBorder, avatarStrings.settingsSectionTitle) {
+                    val use3d by P.avatar3dEnabled.state.collectAsState()
+                    JSwitch(avatarStrings.settingsEnable3d, avatarStrings.settingsEnable3dSub, use3d) { P.avatar3dEnabled.set(it) }
+                    if (use3d) {
+                        val avTheme by P.avatar3dTheme.state.collectAsState()
+                        Text(avatarStrings.themeLabel, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        JChips(listOf("cyan" to "Cyan", "violet" to "Violet", "emerald" to "Emerald", "gold" to "Gold"), avTheme) { P.avatar3dTheme.set(it) }
+                        val avSize by P.avatar3dSize.state.collectAsState()
+                        Text(avatarStrings.sizeLabel, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        JChips(listOf("small" to avatarStrings.sizeSmall, "normal" to avatarStrings.sizeNormal, "large" to avatarStrings.sizeLarge), avSize) { P.avatar3dSize.set(it) }
+                    }
+                    val healing by ai.antigem.data.avatar3d.JarvisAutoHeal.healing.collectAsState()
+                    val healRes by ai.antigem.data.avatar3d.JarvisAutoHeal.lastHealResult.collectAsState()
+                    OutlinedButton(enabled = !healing, onClick = {
+                        scope.launch { ai.antigem.data.avatar3d.JarvisAutoHeal.healMcpConnection(context, resetSession = true) }
+                    }) { Text(if (healing) avatarStrings.fixingMcp else avatarStrings.fixMcpBtn) }
+                    healRes?.let { JHint(it) }
+                }
             }
             JarvisSettingsPage.CHAT -> {
                 JCard(cardBg, cardBorder, "") {

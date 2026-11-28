@@ -230,6 +230,15 @@ object JarvisPreferences {
     val floating = pref("floating", false)
     /** The floating orb was dragged onto ✕: hidden until the user talks to Jarvis in the app again. */
     val floatingHidden = pref("floating_hidden", false)
+    /** 3D Companion Avatar & resizable floating chat window (default on). */
+    val avatar3dEnabled = pref("avatar3d_enabled", true)
+    /** 3D Avatar theme: "cyan", "violet", "emerald", "gold". */
+    val avatar3dTheme = pref("avatar3d_theme", "cyan")
+    /** 3D Avatar size: "small", "normal", "large". */
+    val avatar3dSize = pref("avatar3d_size", "normal")
+    /** Persisted floating chat window size in dp. */
+    val floatingChatWidthDp = pref("floating_chat_w_dp", 340f)
+    val floatingChatHeightDp = pref("floating_chat_h_dp", 500f)
 
     // ---- state kept between launches
     /** Hands-free mode (microphone service) was switched on. */

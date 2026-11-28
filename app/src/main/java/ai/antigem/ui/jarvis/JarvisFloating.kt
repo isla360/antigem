@@ -23,13 +23,18 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,10 +44,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
@@ -56,6 +64,8 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,6 +77,9 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import ai.antigem.data.avatar3d.JarvisCompanionBrain
+import ai.antigem.data.avatar3d.JarvisCompanionBrain.AvatarPose
+import ai.antigem.data.avatar3d.JarvisCompanionBrain.WindowMode
 import ai.antigem.data.jarvis.JarvisController
 import ai.antigem.data.jarvis.JarvisController.Phase
 import ai.antigem.data.jarvis.JarvisLauncher
@@ -74,6 +87,12 @@ import ai.antigem.data.jarvis.JarvisPreferences
 import ai.antigem.data.jarvis.JarvisTasks
 import ai.antigem.data.voice.AgyVoiceCall
 import ai.antigem.data.voice.VoiceCallLauncher
+import ai.antigem.ui.avatar3d.Jarvis3DAvatarView
+import ai.antigem.ui.avatar3d.JarvisFloatingChatWindow
+import ai.antigem.ui.avatar3d.poseColor
+import ai.antigem.ui.avatar3d.poseDisplayLabel
+import ai.antigem.ui.avatar3d.rememberAvatarStrings
+import ai.antigem.ui.avatar3d.themeAccentColor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -127,8 +146,10 @@ object JarvisFloating : LifecycleOwner, SavedStateRegistryOwner, OnBackPressedDi
     /** The dragged orb is over the ✕. */
     private val overTarget = MutableStateFlow(false)
 
-    private data class Look(val phase: Phase, val notice: Boolean, val steps: Boolean, val showActivity: Boolean, val orbSize: String)
-    private data class Shown(val orb: Boolean, val card: Boolean, val sheet: Boolean)
+    private var lastSheet3d = false
+
+    private data class Look(val phase: Phase, val notice: Boolean, val steps: Boolean, val showActivity: Boolean, val orbSize: String, val bubble3d: Boolean)
+    private data class Shown(val orb: Boolean, val card: Boolean, val sheet: Boolean, val sheet3d: Boolean)
 
     /** Starts following Jarvis (once; MainActivity calls it after [JarvisController.attach]). Main thread. */
     fun attach(context: Context) {
@@ -144,25 +165,47 @@ object JarvisFloating : LifecycleOwner, SavedStateRegistryOwner, OnBackPressedDi
         // which windows are up
         scope.launch {
             combine(
-                combine(JarvisPreferences.floating.state, JarvisPreferences.enabled.state, JarvisPreferences.voiceAssistant.state, JarvisPreferences.floatingHidden.state) { f, e, v, h ->
-                    (f && e && v) to h
-                },
+                combine(
+                    JarvisPreferences.floating.state,
+                    JarvisPreferences.enabled.state,
+                    JarvisPreferences.voiceAssistant.state,
+                    JarvisPreferences.floatingHidden.state,
+                    JarvisPreferences.avatar3dEnabled.state
+                ) { f, e, v, h, use3d -> Triple(f && e && v, h, use3d) },
                 VoiceCallLauncher.appVisible,
-                AgyVoiceCall.state.map { it.active }.distinctUntilChanged(),
-                combine(JarvisController.phase, JarvisController.notice, JarvisController.steps, JarvisPreferences.showActivity.state, JarvisPreferences.orbSize.state) { p, n, s, act, size ->
-                    Look(p, n != null, s.isNotEmpty(), act, size)
+                combine(
+                    AgyVoiceCall.state.map { it.active }.distinctUntilChanged(),
+                    JarvisCompanionBrain.liveCallOwnedByJarvis
+                ) { active, owned -> active && !owned },
+                combine(
+                    JarvisController.phase,
+                    JarvisController.notice,
+                    JarvisController.steps,
+                    JarvisPreferences.showActivity.state,
+                    combine(JarvisPreferences.orbSize.state, JarvisCompanionBrain.state) { size, comp ->
+                        size to (comp.latestBubble.isNotBlank() || comp.liveCallActive || comp.pose != AvatarPose.IDLE)
+                    }
+                ) { p, n, s, act, (size, bubble3d) ->
+                    Look(p, n != null, s.isNotEmpty(), act, size, bubble3d)
                 },
-                combine(JarvisController.panelOpen, JarvisController.quickSettingsOpen) { p, q -> p || q }
-            ) { (on, hidden), appVisible, inCall, look, sheet ->
-                val base = on && !appVisible && !inCall && Settings.canDrawOverlays(a)
+                combine(
+                    JarvisController.panelOpen,
+                    JarvisController.quickSettingsOpen,
+                    JarvisCompanionBrain.windowMode
+                ) { p, q, wmMode -> Triple(p, q, wmMode) }
+            ) { (on, hidden, use3d), appVisible, inOtherCall, look, (panel, quick, wmMode) ->
+                val base = on && !appVisible && !inOtherCall && Settings.canDrawOverlays(a)
                 val expanded = look.phase == Phase.LISTENING || look.phase == Phase.SPEAKING
                 val active = expanded || look.phase == Phase.THINKING
                 val pill = !expanded && look.showActivity && (look.phase == Phase.THINKING || look.steps)
+                val sheetOpen = panel || quick || (use3d && wmMode == WindowMode.CHAT_WINDOW)
+                val sheet3d = use3d && !quick && sheetOpen
                 Shown(
-                    orb = base && !hidden && !(look.orbSize == "hidden" && !active && !pill && !look.notice),
+                    orb = base && !hidden && !(use3d && sheetOpen) && !(look.orbSize == "hidden" && !active && !pill && !look.notice),
                     // hidden: only while Jarvis listens or speaks (from the tile, the shortcut, the wake phrase)
-                    card = base && (expanded || (!hidden && (look.notice || pill))),
-                    sheet = base && sheet
+                    card = base && !(use3d && sheetOpen) && (expanded || (use3d && look.bubble3d && !hidden) || (!hidden && (look.notice || pill))),
+                    sheet = base && sheetOpen,
+                    sheet3d = sheet3d
                 )
             }.distinctUntilChanged().collect { show(it) }
         }
@@ -202,12 +245,17 @@ object JarvisFloating : LifecycleOwner, SavedStateRegistryOwner, OnBackPressedDi
 
     private fun openPanel() {
         JarvisLauncher.noteUse()
-        JarvisController.panelOpen.value = true
+        if (JarvisPreferences.avatar3dEnabled.value) {
+            JarvisCompanionBrain.windowMode.value = WindowMode.CHAT_WINDOW
+        } else {
+            JarvisController.panelOpen.value = true
+        }
     }
 
     private fun closeSheet() {
         JarvisController.quickSettingsOpen.value = false
         JarvisController.panelOpen.value = false
+        JarvisCompanionBrain.windowMode.value = WindowMode.MINI
     }
 
     /** As in the app's orb, but what needs the app (the microphone permission) opens it. */
@@ -249,7 +297,15 @@ object JarvisFloating : LifecycleOwner, SavedStateRegistryOwner, OnBackPressedDi
             targetWin = remove(targetWin)
         }
         if (s.card) { if (cardWin == null) cardWin = addCard() } else cardWin = remove(cardWin)
-        if (s.sheet) { if (sheetWin == null) sheetWin = addSheet() } else sheetWin = remove(sheetWin)
+        if (s.sheet) {
+            if (sheetWin == null || lastSheet3d != s.sheet3d) {
+                sheetWin = remove(sheetWin)
+                lastSheet3d = s.sheet3d
+                sheetWin = addSheet(s.sheet3d)
+            }
+        } else {
+            sheetWin = remove(sheetWin)
+        }
         if (orbWin == null && cardWin == null && sheetWin == null) lifecycleRegistry.currentState = Lifecycle.State.CREATED
     }
 
@@ -404,9 +460,25 @@ object JarvisFloating : LifecycleOwner, SavedStateRegistryOwner, OnBackPressedDi
 
     // ---- the sheet (the Jarvis panel or quick settings)
 
-    private fun addSheet(): Win? {
+    private fun addSheet(sheet3d: Boolean): Win? {
         val a = app ?: return null
         val m = a.resources.displayMetrics
+        if (sheet3d) {
+            val minW = dp(265)
+            val minH = dp(330)
+            val maxW = maxOf(minW, m.widthPixels - dp(12))
+            val maxH = maxOf(minH, m.heightPixels - dp(48))
+            val width = dp(JarvisPreferences.floatingChatWidthDp.value.toInt()).coerceIn(minW, maxW)
+            val height = dp(JarvisPreferences.floatingChatHeightDp.value.toInt()).coerceIn(minH, maxH)
+            val p = overlayParams(width, height, WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = ((m.widthPixels - width) / 2).coerceAtLeast(0)
+                y = ((m.heightPixels - height) / 2).coerceAtLeast(0)
+                @Suppress("DEPRECATION")
+                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            }
+            return add(host(BackFrame(a)) { FloatingSheet() }, p)
+        }
         val height = (m.heightPixels * 0.62f).toInt().coerceAtLeast(dp(380)).coerceAtMost(m.heightPixels - dp(80))
         // focusable: the box to type to Jarvis takes the keyboard, and Back closes the sheet; touches above it still
         // reach the app underneath
@@ -425,12 +497,22 @@ object JarvisFloating : LifecycleOwner, SavedStateRegistryOwner, OnBackPressedDi
         val tasks by JarvisTasks.tasks.collectAsState()
         val mcpProblem by JarvisController.mcpProblem.collectAsState()
         val size by JarvisPreferences.orbSize.state.collectAsState()
+        val use3d by JarvisPreferences.avatar3dEnabled.state.collectAsState()
+        val avTheme by JarvisPreferences.avatar3dTheme.state.collectAsState()
+        val avSize by JarvisPreferences.avatar3dSize.state.collectAsState()
+        val companion by JarvisCompanionBrain.state.collectAsState()
         val lvl by level.collectAsState()
         val active = phase == Phase.LISTENING || phase == Phase.SPEAKING || phase == Phase.THINKING
         val idleDp = when (size) { "tiny" -> 30.dp; "normal" -> 54.dp; else -> 40.dp }
-        val orbDp = if (active) maxOf(idleDp, 50.dp) else idleDp
+        val orbDp = if (use3d) {
+            when (avSize) { "small" -> 76.dp; "large" -> 112.dp; else -> 92.dp }
+        } else {
+            if (active) maxOf(idleDp, 50.dp) else idleDp
+        }
         val activeTasks = tasks.count { it.active }
         val attention = mcpProblem || tasks.any { it.state.needsUser }
+        val accent = themeAccentColor(avTheme)
+        val tint = poseColor(companion.pose, accent)
         Box(
             Modifier.onSizeChanged(onSize).padding(4.dp).size(orbDp)
                 // the window takes raw touches (OrbFrame): TalkBack gets a name, its state and the same actions, and
@@ -448,8 +530,30 @@ object JarvisFloating : LifecycleOwner, SavedStateRegistryOwner, OnBackPressedDi
                 }),
             contentAlignment = Alignment.Center
         ) {
-            if (active) JarvisOrb(phase, lvl, orbDp) else IdleOrb(orbDp, activeTasks, attention)
-            if (active && (activeTasks > 0 || attention)) TaskBadge(orbDp, activeTasks, attention)
+            if (use3d) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Brush.radialGradient(listOf(tint.copy(alpha = 0.18f), Color(0x88080D18))))
+                        .border(1.2.dp, tint.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
+                ) {
+                    Jarvis3DAvatarView(
+                        pose = companion.pose,
+                        voiceLevel = companion.voiceLevel,
+                        micLevel = companion.micLevel,
+                        theme = avTheme,
+                        compact = true,
+                        paused = false,
+                        statusText = companion.statusLabel,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                if (activeTasks > 0 || attention) TaskBadge(orbDp, activeTasks, attention)
+            } else {
+                if (active) JarvisOrb(phase, lvl, orbDp) else IdleOrb(orbDp, activeTasks, attention)
+                if (active && (activeTasks > 0 || attention)) TaskBadge(orbDp, activeTasks, attention)
+            }
         }
     }
 
@@ -491,6 +595,9 @@ object JarvisFloating : LifecycleOwner, SavedStateRegistryOwner, OnBackPressedDi
         val showTranscript by JarvisPreferences.showTranscript.state.collectAsState()
         val showActivity by JarvisPreferences.showActivity.state.collectAsState()
         val hidden by JarvisPreferences.floatingHidden.state.collectAsState()
+        val use3d by JarvisPreferences.avatar3dEnabled.state.collectAsState()
+        val avTheme by JarvisPreferences.avatar3dTheme.state.collectAsState()
+        val companion by JarvisCompanionBrain.state.collectAsState()
         val lvl by level.collectAsState()
         val expanded = phase == Phase.LISTENING || phase == Phase.SPEAKING
         val line = when (phase) {
@@ -507,6 +614,25 @@ object JarvisFloating : LifecycleOwner, SavedStateRegistryOwner, OnBackPressedDi
             if (!hidden) notice?.let { NoticeChip(it, onNoticeAction) }
             when {
                 expanded -> ActivityCard(phase, lvl, steps, line, showActivity, showTranscript, sendProgress, holding, autoNow, quiet, tasks) { talk() }
+                use3d && !hidden && (companion.latestBubble.isNotBlank() || companion.liveCallActive || companion.pose != AvatarPose.IDLE) -> {
+                    val s = rememberAvatarStrings()
+                    val tint = poseColor(companion.pose, themeAccentColor(avTheme))
+                    val bubble = companion.latestBubble.ifBlank { poseDisplayLabel(companion.pose, s) }
+                    Row(
+                        Modifier
+                            .widthIn(max = 280.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Brush.horizontalGradient(listOf(Color(0xEE131E33), Color(0xEE090E1A))))
+                            .border(1.dp, tint.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                            .clickable { JarvisCompanionBrain.windowMode.value = WindowMode.CHAT_WINDOW }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(tint))
+                        Spacer(Modifier.width(7.dp))
+                        Text(bubble, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
                 pill -> StatusPill(phase, steps)
             }
         }
@@ -515,8 +641,68 @@ object JarvisFloating : LifecycleOwner, SavedStateRegistryOwner, OnBackPressedDi
     @Composable
     private fun FloatingSheet() {
         val quick by JarvisController.quickSettingsOpen.collectAsState()
-        if (quick) JarvisQuickSettings(onClose = { JarvisController.quickSettingsOpen.value = false }, floating = true)
-        else JarvisPanel(onTalk = { talk() }, onNoticeAction = onNoticeAction, floating = true)
+        val use3d by JarvisPreferences.avatar3dEnabled.state.collectAsState()
+        val a = app
+        var expandedPreset by remember { mutableStateOf(false) }
+        when {
+            quick -> JarvisQuickSettings(onClose = { JarvisController.quickSettingsOpen.value = false }, floating = true)
+            use3d && a != null -> JarvisFloatingChatWindow(
+                onMinimize = { closeSheet() },
+                onDragWindow = { dx, dy ->
+                    sheetWin?.let { w ->
+                        val m = a.resources.displayMetrics
+                        w.params.x = (w.params.x + dx.toInt()).coerceIn(0, maxOf(0, m.widthPixels - w.params.width))
+                        w.params.y = (w.params.y + dy.toInt()).coerceIn(0, maxOf(0, m.heightPixels - w.params.height))
+                        update(w)
+                    }
+                },
+                onResizeWindow = { dw, dh ->
+                    sheetWin?.let { w ->
+                        val m = a.resources.displayMetrics
+                        val minW = dp(265)
+                        val minH = dp(330)
+                        val maxW = maxOf(minW, m.widthPixels - dp(12))
+                        val maxH = maxOf(minH, m.heightPixels - dp(48))
+                        w.params.width = (w.params.width + dw.toInt()).coerceIn(minW, maxW)
+                        w.params.height = (w.params.height + dh.toInt()).coerceIn(minH, maxH)
+                        val d = m.density.coerceAtLeast(1f)
+                        JarvisPreferences.floatingChatWidthDp.set(w.params.width / d)
+                        JarvisPreferences.floatingChatHeightDp.set(w.params.height / d)
+                        update(w)
+                    }
+                },
+                onToggleSizePreset = {
+                    sheetWin?.let { w ->
+                        val m = a.resources.displayMetrics
+                        expandedPreset = !expandedPreset
+                        val minW = dp(265)
+                        val minH = dp(330)
+                        val maxW = maxOf(minW, m.widthPixels - dp(12))
+                        val maxH = maxOf(minH, m.heightPixels - dp(48))
+                        if (expandedPreset) {
+                            w.params.width = (m.widthPixels - dp(18)).coerceIn(minW, maxW)
+                            w.params.height = (m.heightPixels * 0.82f).toInt().coerceIn(minH, maxH)
+                        } else {
+                            w.params.width = dp(340).coerceIn(minW, maxW)
+                            w.params.height = dp(500).coerceIn(minH, maxH)
+                        }
+                        w.params.x = ((m.widthPixels - w.params.width) / 2).coerceAtLeast(0)
+                        w.params.y = ((m.heightPixels - w.params.height) / 2).coerceAtLeast(0)
+                        val d = m.density.coerceAtLeast(1f)
+                        JarvisPreferences.floatingChatWidthDp.set(w.params.width / d)
+                        JarvisPreferences.floatingChatHeightDp.set(w.params.height / d)
+                        update(w)
+                    }
+                },
+                onTalk = { talk() },
+                onToggleLiveCall = { JarvisCompanionBrain.toggleLiveCall(a) },
+                onNoticeAction = onNoticeAction,
+                isExpandedPreset = expandedPreset,
+                floatingOverApps = true,
+                modifier = Modifier.fillMaxSize()
+            )
+            else -> JarvisPanel(onTalk = { talk() }, onNoticeAction = onNoticeAction, floating = true)
+        }
     }
 
     // ------------------------------------------------------------------------------------------------ touch & keys
