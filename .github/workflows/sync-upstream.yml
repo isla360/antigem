@@ -1,0 +1,133 @@
+name: Sync Upstream Releases
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      force_build:
+        description: 'Run release APK build even if already up to date'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+  actions: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    outputs:
+      merged: ${{ steps.merge.outputs.merged }}
+      tag: ${{ steps.merge.outputs.tag }}
+
+    steps:
+      - name: Checkout release/antigravity
+        uses: actions/checkout@v4
+        with:
+          ref: release/antigravity
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch upstream and sync latest release
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git remote get-url upstream >/dev/null 2>&1 || git remote add upstream https://github.com/SantoshKurmi/antigem.git
+          git fetch upstream standalone --tags
+
+          LATEST_TAG=$(gh api "repos/SantoshKurmi/antigem/releases?per_page=15" | python3 -c '
+          import json, re, sys
+          releases = json.load(sys.stdin)
+          for r in releases:
+              tag = r.get("tag_name", "")
+              if not r.get("draft") and re.match(r"^v[0-9]+\.[0-9]+", tag):
+                  print(tag)
+                  break
+          ')
+
+          if [ -z "$LATEST_TAG" ]; then
+            echo "No matching upstream release found."
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          TARGET_SHA=$(git rev-parse "refs/tags/${LATEST_TAG}^{commit}")
+          echo "Latest upstream release: ${LATEST_TAG} (${TARGET_SHA})"
+          echo "tag=${LATEST_TAG}" >> "$GITHUB_OUTPUT"
+
+          if git merge-base --is-ancestor "$TARGET_SHA" HEAD; then
+            echo "release/antigravity already contains ${LATEST_TAG}."
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git checkout -B standalone origin/standalone
+          if git merge --ff-only "$TARGET_SHA"; then
+            git push origin standalone || true
+          fi
+
+          if git rev-parse --verify origin/fix/arabic-rtl-terminal-drawer >/dev/null 2>&1; then
+            git checkout -B fix/arabic-rtl-terminal-drawer origin/fix/arabic-rtl-terminal-drawer
+            if git merge --no-edit "$TARGET_SHA" -m "Merge upstream ${LATEST_TAG} into fix/arabic-rtl-terminal-drawer"; then
+              git push origin fix/arabic-rtl-terminal-drawer || true
+            else
+              git merge --abort || true
+            fi
+          fi
+
+          git checkout -B release/antigravity origin/release/antigravity
+          if ! git merge --no-edit "$TARGET_SHA" -m "chore: auto-merge upstream ${LATEST_TAG} into release/antigravity"; then
+            CONFLICTS=$(git diff --name-only --diff-filter=U || true)
+            git merge --abort || true
+            TITLE="Auto-sync conflict: upstream ${LATEST_TAG}"
+            EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --search "\"${TITLE}\" in:title" --json title --jq 'length')
+            if [ "$EXISTING" = "0" ]; then
+              BODY_FILE=$(mktemp)
+              {
+                echo "Automated merge of upstream release \`${LATEST_TAG}\` (\`${TARGET_SHA}\`) into \`release/antigravity\` hit merge conflicts."
+                echo ""
+                echo "Conflicting files:"
+                echo "$CONFLICTS" | sed 's/^/- \`/;s/$/\`/'
+              } > "$BODY_FILE"
+              gh issue create --repo "${{ github.repository }}" --title "$TITLE" --body-file "$BODY_FILE"
+              rm -f "$BODY_FILE"
+            fi
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path("app/src/main/res/values/strings.xml")
+          txt = p.read_text(encoding="utf-8")
+          orig = txt
+          txt = re.sub(r'(<string name="app_name">)AntiGem(</string>)', r'\1Antigravity\2', txt)
+          txt = re.sub(r'(<string name="shortcut_script_label">)AntiGem script(</string>)', r'\1Antigravity script\2', txt)
+          txt = re.sub(r'(<string name="controls_scripts_label">)AntiGem scripts(</string>)', r'\1Antigravity scripts\2', txt)
+          if txt != orig:
+              p.write_text(txt, encoding="utf-8")
+          PY
+
+          if ! git diff --quiet app/src/main/res/values/strings.xml; then
+            git add app/src/main/res/values/strings.xml
+            git commit -m "chore: preserve Antigravity string branding after ${LATEST_TAG} merge"
+          fi
+
+          git push origin release/antigravity
+          echo "merged=true" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: sync
+    if: needs.sync.outputs.merged == 'true' || inputs.force_build == true
+    uses: ./.github/workflows/build-release-arm64.yml
+    with:
+      ref: release/antigravity
+    secrets: inherit

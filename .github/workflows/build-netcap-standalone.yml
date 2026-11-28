@@ -1,0 +1,48 @@
+name: Build Standalone netcap (android/arm64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: 'SantoshKurmi/antigem ref or commit SHA containing netcap/'
+        required: false
+        type: string
+        default: '59195c9b'
+
+jobs:
+  build-netcap-arm64:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Upstream netcap source
+        uses: actions/checkout@v4
+        with:
+          repository: SantoshKurmi/antigem
+          ref: ${{ inputs.upstream_ref || '59195c9b' }}
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'netcap/go.mod'
+
+      - name: Build netcap for android/arm64
+        run: |
+          cd netcap
+          GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build \
+            -trimpath -buildvcs=false \
+            -ldflags="-s -w -X antigem/netcap/cli.Version=1.0.0-standalone" \
+            -o "${{ github.workspace }}/netcap-android-arm64" \
+            ./cmd/netcap
+
+      - name: Inspect binary
+        run: |
+          file "${{ github.workspace }}/netcap-android-arm64"
+          ls -lh "${{ github.workspace }}/netcap-android-arm64"
+          sha256sum "${{ github.workspace }}/netcap-android-arm64"
+
+      - name: Upload netcap binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: netcap-android-arm64
+          path: netcap-android-arm64
+          retention-days: 30
