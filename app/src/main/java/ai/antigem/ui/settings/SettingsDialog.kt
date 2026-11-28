@@ -31,6 +31,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -392,12 +393,52 @@ fun SettingsDialog(
     // Hoisted so the main list keeps its position while a sub-section is open
     val mainMenuScrollState = rememberScrollState()
 
+    // Where agents run has edits not saved yet: every way out of it (Back, the back arrow, Done, Manage) asks first
+    var serversUnsaved by remember { mutableStateOf(false) }
+    // the way out the user took, waiting for their answer to "Unsaved server settings"
+    var pendingLeave by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun leave(go: () -> Unit) {
+        if (serversUnsaved && currentSection == SettingsSection.SERVERS) pendingLeave = go else go()
+    }
+    pendingLeave?.let { go ->
+        AlertDialog(
+            onDismissRequest = { pendingLeave = null },
+            icon = { Icon(Icons.Outlined.Info, null, tint = ClaudeTerracotta, modifier = Modifier.size(28.dp)) },
+            title = { Text(L.settings.serversSettings.unsavedServerSettings, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+            text = {
+                Text(
+                    L.settings.serversSettings.youHaveUnsavedChangesInThe,
+                    fontSize = 13.5.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { pendingLeave = null },
+                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                    shape = RoundedCornerShape(8.dp)
+                ) { Text(L.settings.serversSettings.keepEditing, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                // leaving drops the page and its edits: the next visit shows the saved settings
+                TextButton(onClick = {
+                    pendingLeave = null
+                    serversUnsaved = false
+                    go()
+                }) { Text(L.settings.serversSettings.discardChanges, color = MaterialTheme.colorScheme.error) }
+            },
+            shape = RoundedCornerShape(16.dp),
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    }
+
     // Intercept system Back button
     BackHandler(enabled = true) {
-        if (currentSection != SettingsSection.MAIN) {
-            currentSection = currentSection.parent
-        } else {
-            onDismiss()
+        leave {
+            if (currentSection != SettingsSection.MAIN) {
+                currentSection = currentSection.parent
+            } else {
+                onDismiss()
+            }
         }
     }
 
@@ -452,10 +493,12 @@ fun SettingsDialog(
                 },
                 navigationIcon = {
                     IconButton(onClick = {
-                        if (currentSection != SettingsSection.MAIN) {
-                            currentSection = currentSection.parent
-                        } else {
-                            onDismiss()
+                        leave {
+                            if (currentSection != SettingsSection.MAIN) {
+                                currentSection = currentSection.parent
+                            } else {
+                                onDismiss()
+                            }
                         }
                     }) {
                         Icon(
@@ -466,7 +509,7 @@ fun SettingsDialog(
                     }
                 },
                 actions = {
-                    TextButton(onClick = onDismiss) {
+                    TextButton(onClick = { leave(onDismiss) }) {
                         Text(
                             text = L.common.done,
                             color = ClaudeTerracotta,
@@ -589,9 +632,12 @@ fun SettingsDialog(
                         onSaveServerUrls = onSaveServerUrls,
                         onInstallTermux = onInstallLocalTools,
                         onManageChroot = { path ->
-                            chrootManagePath = path
-                            currentSection = SettingsSection.UBUNTU_CHROOT
-                        }
+                            leave {
+                                chrootManagePath = path
+                                currentSection = SettingsSection.UBUNTU_CHROOT
+                            }
+                        },
+                        onUnsavedChanged = { serversUnsaved = it }
                     )
 
                     SettingsSection.CONNECT_PC -> ai.antigem.ui.pc.ConnectPcScreen(cardBg = cardBg, cardBorder = cardBorder)
@@ -4511,6 +4557,29 @@ private fun TerminalSubScreen(
                         }
                     }
                 }
+
+                // The keys above the keyboard and the CTRL session shortcuts, like Termux's extra-keys / shortcut.*
+                var showExtraKeysEditor by remember { mutableStateOf(false) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showExtraKeysEditor = true }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(L.settings.extraKeys.extraKeysAndShortcuts, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = L.settings.extraKeys.theKeysAboveTheKeyboardAnd,
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                }
+                if (showExtraKeysEditor) ExtraKeysEditorDialog(onDismiss = { showExtraKeysEditor = false })
 
                 // Keyboard input mode: text mode (keyboard toolbar + clipboard) or key presses only (TYPE_NULL)
                 Row(
@@ -9012,6 +9081,32 @@ private fun AboutSubScreen(
                     )
                     Text(
                         text = BuildConfig.BUILD_TYPE.uppercase(Locale.ROOT),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+
+                // which APK this is: normal (AntiGem-v….apk), chroot (-chroot.apk) or x86_64 (-x86_64.apk, has the chroot)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = L.settings.dialog.variant,
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = when {
+                            BuildConfig.TARGET_ABI == "x86_64" -> "x86_64"
+                            BuildConfig.HAS_CHROOT -> "${L.settings.dialog.variantChroot} · ${BuildConfig.TARGET_ABI}"
+                            else -> "${L.settings.dialog.variantNormal} · ${BuildConfig.TARGET_ABI}"
+                        },
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
                         fontFamily = FontFamily.Monospace,
