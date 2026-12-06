@@ -1,8 +1,8 @@
 name: Sync Upstream Releases
 
 on:
-  schedule:
-    - cron: '0 */6 * * *'
+  # Automatic schedule disabled: every upstream release is audited for security/privacy
+  # before merging into release/antigravity and publishing an APK.
   workflow_dispatch:
     inputs:
       force_build:
