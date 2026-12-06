@@ -90,7 +90,21 @@ object JarvisAutoHeal {
                     AgentKind.CODEX -> {
                         vm.codexBackend.addRemoteMcp(mcpName, url, headers)
                     }
-                    AgentKind.AGY -> {
+                    AgentKind.DSH -> {
+                        val cfg = vm.dshBackend.settings.config.value
+                        if (cfg != null) {
+                            val server = ai.antigem.data.agent.dsh.DshMcpServer(
+                                name = mcpName,
+                                transport = "streamable-http",
+                                url = url,
+                                headers = headers
+                            )
+                            vm.dshBackend.settings.saveMcp(cfg.mcp.filter { it.name != mcpName } + server) {}
+                        } else {
+                            vm.dshBackend.settings.refresh()
+                        }
+                    }
+                    AgentKind.AGY, AgentKind.LOCAL -> {
                         vm.saveMcpServer(
                             McpServerSpec(
                                 serverName = mcpName,

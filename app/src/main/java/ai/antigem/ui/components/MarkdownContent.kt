@@ -699,6 +699,7 @@ fun MarkdownAlertView(
                             feedPart = 1L
                         )
                     }
+                }
             }
         }
     }
