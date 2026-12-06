@@ -24,7 +24,9 @@ data class PluginRepo(val owner: String, val name: String, val ref: String = "")
 }
 
 /** One plugin a repository offers; [version] comes from the index, or from its manifest when the index has none. */
-data class RepoPlugin(val path: String, val id: String, val name: String, val version: String, val description: String, val iconUrl: String)
+/** [owner] and [upstream] are set for a community plugin: who made it and the repository it is installed from. */
+data class RepoPlugin(val path: String, val id: String, val name: String, val version: String, val description: String, val iconUrl: String,
+                      val owner: String = "", val upstream: String = "")
 
 data class RepoListing(val title: String, val plugins: List<RepoPlugin>, val fromIndex: Boolean)
 
@@ -61,7 +63,7 @@ object PluginRepositories {
      */
     private val DEFAULT_REPOS = listOf(
         "dipeshkrydv/antigem_plugins" to "default_repo_added",
-        "Santoshkurmi/antigem_plugins" to "default_repo_added_santoshkurmi"
+        "antigem/antigem_plugins" to "default_repo_added_santoshkurmi"
     )
     private val NAME = "[A-Za-z0-9_.-]+"
 

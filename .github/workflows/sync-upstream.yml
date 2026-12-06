@@ -40,10 +40,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git remote get-url upstream >/dev/null 2>&1 || git remote add upstream https://github.com/SantoshKurmi/antigem.git
+          git remote get-url upstream >/dev/null 2>&1 || git remote add upstream https://github.com/antigem/antigem.git
           git fetch upstream standalone --tags
 
-          LATEST_TAG=$(gh api "repos/SantoshKurmi/antigem/releases?per_page=15" | python3 -c '
+          LATEST_TAG=$(gh api "repos/antigem/antigem/releases?per_page=15" | python3 -c '
           import json, re, sys
           releases = json.load(sys.stdin)
           for r in releases:
@@ -88,7 +88,7 @@ jobs:
             CONFLICTS=$(git diff --name-only --diff-filter=U || true)
             git merge --abort || true
             TITLE="Auto-sync conflict: upstream ${LATEST_TAG}"
-            EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --search "\"${TITLE}\" in:title" --json title --jq 'length')
+            EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --search "\"${TITLE}\" in:title" --json title --jq 'length' 2>/dev/null || echo "skip")
             if [ "$EXISTING" = "0" ]; then
               BODY_FILE=$(mktemp)
               {
@@ -97,7 +97,7 @@ jobs:
                 echo "Conflicting files:"
                 echo "$CONFLICTS" | sed 's/^/- \`/;s/$/\`/'
               } > "$BODY_FILE"
-              gh issue create --repo "${{ github.repository }}" --title "$TITLE" --body-file "$BODY_FILE"
+              gh issue create --repo "${{ github.repository }}" --title "$TITLE" --body-file "$BODY_FILE" || true
               rm -f "$BODY_FILE"
             fi
             echo "merged=false" >> "$GITHUB_OUTPUT"

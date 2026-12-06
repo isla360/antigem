@@ -35,6 +35,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import ai.antigem.i18n.L
 
@@ -53,6 +55,10 @@ open class AntiGemService : Service(), LifecycleOwner, ViewModelStoreOwner, Save
     private var currentSessionCount: Int = 0
     /** Run panel / IDE commands still running (they keep this service, and so the app, alive). */
     private var currentRunCount: Int = 0
+    /** "Working: <chat>" while an agent chat works (changes only when chats start or stop working). */
+    private var workingLine: String? = null
+    /** "Teams: 2 working · 1 needs you" while Teams members work or something waits on the user (docs/teams/02-runtime.md). */
+    private var teamsLine: String? = null
 
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
@@ -119,7 +125,33 @@ open class AntiGemService : Service(), LifecycleOwner, ViewModelStoreOwner, Save
 
         runStartForeground()
         observeTerminalSessions()
+        observeWorkingChats()
+        observeTeams()
         ai.antigem.data.remote.AndroidLocalBridgeServer.instance.start(this)
+    }
+
+    /** Teams' line: only its text changes this notification (no sound, no new notification), and only when it differs. */
+    private fun observeTeams() {
+        serviceScope.launch {
+            ai.antigem.data.teams.TeamCore.version
+                .map { runCatching { ai.antigem.data.teams.TeamCore.statusLine() }.getOrNull() }
+                .distinctUntilChanged()
+                .collect { line ->
+                    if (line == teamsLine) return@collect
+                    teamsLine = line
+                    updateNotification()
+                }
+        }
+    }
+
+    private fun observeWorkingChats() {
+        serviceScope.launch {
+            ai.antigem.data.attention.AgentNotifier.workingLine.collect { line ->
+                if (line == workingLine) return@collect
+                workingLine = line
+                updateNotification()
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -210,7 +242,8 @@ open class AntiGemService : Service(), LifecycleOwner, ViewModelStoreOwner, Save
 
         val sessionText = "$currentSessionCount " + (if (currentSessionCount == 1) "session" else "sessions") +
             (if (currentRunCount > 0) " · $currentRunCount running" else "")
-        val notificationText = if (wakeLockHeld) L.service.antiGemService.sessiontextWakeLockHeld(sessionText) else sessionText
+        val baseText = if (wakeLockHeld) L.service.antiGemService.sessiontextWakeLockHeld(sessionText) else sessionText
+        val notificationText = listOfNotNull(workingLine, teamsLine, baseText).joinToString(" · ")
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -254,7 +287,7 @@ open class AntiGemService : Service(), LifecycleOwner, ViewModelStoreOwner, Save
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("AntiGem")
             .setContentText(notificationText)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notif_antigem)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setShowWhen(false)

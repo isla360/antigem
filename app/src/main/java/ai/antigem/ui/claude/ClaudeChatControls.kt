@@ -218,6 +218,9 @@ fun ClaudeControlsStrip(
         limits["five_hour"]?.takeIf { !custom }?.let { w ->
             ControlChip(text = "5h ${(w.utilization * 100).toInt()}%", icon = Icons.Outlined.Bolt, color = usageColor(w.utilization))
         }
+
+        // the user's prompts (last: rarely used): tap for the list, long press for the arrows
+        ai.antigem.ui.chat.PromptsChip()
     }
 
     if (modeMenu) {
@@ -256,7 +259,7 @@ fun ClaudeControlsStrip(
                     when {
                         c == null -> L.claude.chatControls.noCacheInformationYet
                         c.compacted -> L.claude.chatControls.theConversationWasCompactedSoYour
-                        left > 0 -> L.claude.chatControls.cacheWarmAboutValueMinLeft((left + 59_999) / 60_000, if (c.ttlMs >= 3_600_000) "1-hour" else "5-minute")
+                        left > 0 -> L.claude.chatControls.cacheWarmAboutValueMinLeft((left + 59_999) / 60_000, if (c.ttlMs >= 3_600_000) L.claude.chatControls.oneHour else L.claude.chatControls.fiveMinute)
                         else -> L.claude.chatControls.thePromptCacheHasLikelyExpired(compactTokens(c.recacheTokens))
                     },
                     fontSize = 13.5.sp

@@ -81,9 +81,27 @@ sealed interface TurnBlock {
     data class SystemNotice(
         override val stepIndex: Int,
         val title: String = "",
-        val content: String
+        val content: String,
+        /** A reply that came from another chat (a subagent's): its card links there. */
+        val linkedConversationId: String? = null
     ) : TurnBlock {
         override val key: String get() = "notice_$stepIndex"
+    }
+
+    /**
+     * Antigravity compacted the chat here (a checkpoint step, from `/compact` or on its own): [summary] replaced the
+     * [stepCount] steps before it. [number] counts from 1; [fallback] when the model's summary failed and a shorter one
+     * was kept.
+     */
+    data class Checkpoint(
+        override val stepIndex: Int,
+        val number: Int,
+        val stepCount: Int,
+        val summary: String,
+        val fallback: Boolean,
+        val createdAt: Long? = null
+    ) : TurnBlock {
+        override val key: String get() = "checkpoint_$stepIndex"
     }
 
     data class ErrorNotice(

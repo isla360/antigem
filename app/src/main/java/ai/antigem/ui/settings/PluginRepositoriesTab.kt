@@ -26,6 +26,7 @@ import ai.antigem.ui.browser.PluginVersions
 import ai.antigem.ui.browser.RepoPlugin
 import kotlinx.coroutines.launch
 import ai.antigem.i18n.L
+import ai.antigem.ui.settings.search.searchableSetting
 
 /**
  * Settings → Custom AntiGem Plugins → Repositories: GitHub repositories of plugin folders, their plugins with
@@ -58,7 +59,7 @@ fun PluginRepositoriesTab(busy: Boolean, runOperation: (suspend () -> String?) -
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Card(Modifier.fillMaxWidth()) {
+        Card(Modifier.searchableSetting(SettingsSection.WEBVIEW_EXTENSIONS, L.settings.pluginRepositoriesTab.hostYourOwnRepository, keywords = "guide publish github").fillMaxWidth()) {
             Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(L.settings.pluginRepositoriesTab.hostYourOwnRepository, style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
@@ -68,7 +69,7 @@ fun PluginRepositoriesTab(busy: Boolean, runOperation: (suspend () -> String?) -
                 IconButton(onClick = { scope.launch { saveToDownloads(context, "antigem-plugin-repository.md", readBundledGuide(context)) } }) { Icon(Icons.Outlined.Download, L.settings.pluginRepositoriesTab.downloadGuide) }
             }
         }
-        Card(Modifier.fillMaxWidth()) {
+        Card(Modifier.searchableSetting(SettingsSection.WEBVIEW_EXTENSIONS, L.settings.pluginRepositoriesTab.pluginSdkForPc, hint = L.settings.pluginRepositoriesTab.allPluginDocsAndExamplesAs, keywords = "download docs examples zip").fillMaxWidth()) {
             Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(L.settings.pluginRepositoriesTab.pluginSdkForPc, style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
@@ -78,7 +79,8 @@ fun PluginRepositoriesTab(busy: Boolean, runOperation: (suspend () -> String?) -
             }
         }
         OutlinedTextField(value = input, onValueChange = { input = it; addError = null }, label = { Text(L.settings.pluginRepositoriesTab.githubRepository) },
-            placeholder = { Text(L.settings.pluginRepositoriesTab.ownerRepoOwnerRepoBranchOr) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text(L.settings.pluginRepositoriesTab.ownerRepoOwnerRepoBranchOr) }, singleLine = true,
+            modifier = Modifier.searchableSetting(SettingsSection.WEBVIEW_EXTENSIONS, L.settings.pluginRepositoriesTab.githubRepository, hint = L.settings.pluginRepositoriesTab.onlyAddRepositoriesYouTrustPlugins, keywords = "add plugin source").fillMaxWidth(),
             isError = addError != null, supportingText = { Text(addError ?: L.settings.pluginRepositoriesTab.onlyAddRepositoriesYouTrustPlugins) })
         Button(enabled = input.isNotBlank(), onClick = {
             runCatching { PluginRepositories.parse(input).also { PluginRepositories.add(it) } }
@@ -133,6 +135,9 @@ private fun RepoPluginRow(repo: PluginRepo, plugin: RepoPlugin, busy: Boolean, o
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text("${plugin.name} · ${PluginVersions.label(plugin.version)}", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // a community plugin: made by someone else, reviewed and listed by this repository, installed from theirs
+            if (plugin.owner.isNotBlank()) Text(L.settings.pluginRepositoriesTab.communityByOwnerFromRepo(plugin.owner, plugin.upstream),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (plugin.description.isNotBlank()) Text(plugin.description, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (installed != null) Text(when {
                 comparison == null -> L.settings.pluginRepositoriesTab.installedLabelAsFoldername(PluginVersions.label(installed.version), installed.folderName)

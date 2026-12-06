@@ -71,6 +71,35 @@ func (c caps) apply(md *CustomModel) {
 
 func boolPtr(b bool) *bool { return &b }
 
+// ModelCaps is what is known about one model of a custom endpoint: nil / 0 = not known. Detected names the sources
+// ("endpoint", "models.dev", joined by " + ").
+type ModelCaps struct {
+	Images, Reasoning, Tools *bool
+	Context, Output          int64
+	Detected                 string
+}
+
+// DescribeModels tells what each entry of an endpoint's /models answer can do: what the entry itself says, then the
+// models.dev catalog by model id. Other agents' custom providers (Codex) use it too.
+func (m *Manager) DescribeModels(ctx context.Context, entries []map[string]interface{}) []ModelCaps {
+	cat := m.loadCatalog(ctx)
+	out := make([]ModelCaps, len(entries))
+	for i, d := range entries {
+		var c caps
+		var from []string
+		if c.fill(endpointCaps(d)) {
+			from = append(from, "endpoint")
+		}
+		if cat != nil {
+			if cc, ok := cat.lookup(strOf(d["id"])); ok && c.fill(cc) {
+				from = append(from, "models.dev")
+			}
+		}
+		out[i] = ModelCaps{Images: c.Images, Reasoning: c.Reasoning, Tools: c.Tools, Context: c.Context, Output: c.Output, Detected: strings.Join(from, " + ")}
+	}
+	return out
+}
+
 // ---------------------------------------------------------------- 1. the endpoint's own model list
 
 func jsonObj(v interface{}) map[string]interface{} {
@@ -250,6 +279,25 @@ func ollamaRoot(base string) string {
 		}
 	}
 	return base
+}
+
+// OllamaModelCaps is ollamaCaps for other agents' custom providers (DeepSeek Harness): what an Ollama server says each
+// model can do, or nil when the endpoint does not look like Ollama. Ollama's context is left unknown (see ollamaCaps).
+func OllamaModelCaps(ctx context.Context, base, key string, entries []map[string]interface{}, nativeList bool) map[string]ModelCaps {
+	if !looksLikeOllama(base, entries, nativeList) {
+		return nil
+	}
+	ids := make([]string, 0, len(entries))
+	for _, d := range entries {
+		if id := strOf(d["id"]); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	out := map[string]ModelCaps{}
+	for id, c := range ollamaCaps(ctx, base, key, ids) {
+		out[id] = ModelCaps{Images: c.Images, Reasoning: c.Reasoning, Tools: c.Tools, Detected: "ollama"}
+	}
+	return out
 }
 
 // looksLikeOllama: Ollama's /v1/models says owned_by "library" for its own models; its default port is 11434.

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       upstream_ref:
-        description: 'SantoshKurmi/antigem ref or commit SHA containing netcap/'
+        description: 'antigem/antigem ref or commit SHA containing netcap/'
         required: false
         type: string
         default: '59195c9b'
@@ -17,7 +17,7 @@ jobs:
       - name: Checkout Upstream netcap source
         uses: actions/checkout@v4
         with:
-          repository: SantoshKurmi/antigem
+          repository: antigem/antigem
           ref: ${{ inputs.upstream_ref || '59195c9b' }}
 
       - name: Set up Go

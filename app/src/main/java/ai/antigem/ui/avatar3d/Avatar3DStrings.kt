@@ -60,7 +60,8 @@ internal data class AvatarStrings(
     val tapToExpand: String,
     val settingsSectionTitle: String,
     val settingsEnable3d: String,
-    val settingsEnable3dSub: String
+    val settingsEnable3dSub: String,
+    val clearChat: String
 )
 
 @Composable
@@ -70,12 +71,12 @@ internal fun rememberAvatarStrings(): AvatarStrings {
     return remember(rtl) {
         if (rtl) {
             AvatarStrings(
-                title = "Jarvis 3D",
-                poseIdle = "متصل وجاهز",
-                poseListening = "يستمع إليك…",
-                poseSpeaking = "يتحدث الآن",
-                poseWorking = "يعمل على حاسوبه…",
-                poseSearching = "يبحث في الإنترنت…",
+                title = "رفيقة الأنمي 2D",
+                poseIdle = "متصلة وجاهزة",
+                poseListening = "تستمع إليك الآن…",
+                poseSpeaking = "تتحدث الآن",
+                poseWorking = "تعمل على حاسوبها…",
+                poseSearching = "تبحث في الإنترنت…",
                 poseDone = "انتهت مهمة / تنبيه",
                 liveCall = "اتصال حي",
                 endCall = "إنهاء",
@@ -88,11 +89,11 @@ internal fun rememberAvatarStrings(): AvatarStrings {
                 chipWebSearch = "بحث ويب",
                 chipCheckProjects = "متابعة المشاريع",
                 chipLiveCall = "مكالمة حية",
-                inputHint = "اكتب أمراً أو سؤالاً لـ Jarvis…",
+                inputHint = "اكتب أمراً أو /clear لمسح الرسائل…",
                 autoPlanHint = "اكتب هدفاً كبيراً لإنشاء خطة Autopilot…",
-                webSearchHint = "ماذا تريد أن يبحث عنه في الإنترنت؟",
+                webSearchHint = "ماذا تريد أن تبحث عنه في الإنترنت؟",
                 activeMission = "الخطة النشطة",
-                noMission = "لا توجد خطة نشطة حالياً. اضغط «خطة تلقائية» لتكليف البوت بإدارة مشروعك خطوة بخطوة.",
+                noMission = "لا توجد خطة نشطة حالياً. اضغط «خطة تلقائية» لتكليف الرفيقة بإدارة مشروعك خطوة بخطوة.",
                 autopilotOn = "Autopilot مفعّل",
                 autopilotOff = "Autopilot متوقف",
                 backgroundTasks = "المهام المستقلة بالخلفية",
@@ -104,8 +105,8 @@ internal fun rememberAvatarStrings(): AvatarStrings {
                 dismiss = "إزالة",
                 fixMcpBtn = "إصلاح اتصال jarvis_mcp تلقائياً",
                 fixingMcp = "جارٍ فحص وإصلاح jarvis_mcp…",
-                themeLabel = "مظهر الأفاتار 3D",
-                sizeLabel = "حجم الأفاتار العائم",
+                themeLabel = "مظهر الرفيقة 2D",
+                sizeLabel = "حجم الرفيقة العائمة",
                 sizeSmall = "صغير",
                 sizeNormal = "متوسط",
                 sizeLarge = "كبير",
@@ -115,19 +116,20 @@ internal fun rememberAvatarStrings(): AvatarStrings {
                 newSession = "جلسة نظيفة",
                 stopAll = "إيقاف الكل",
                 fullSettings = "إعدادات Jarvis",
-                minimize = "تصغير للأفاتار",
+                minimize = "تصغير للرفيقة",
                 expandSize = "تكبير النافذة",
                 restoreSize = "حجم قياسي",
                 openFullChat = "فتح المحادثة",
-                emptyChatTip = "تحدث مع الأفاتار مباشرة أو اكتب أمرك أدناه؛ سيتابع المشاريع والخطط والبحث في الخلفية دون تعليق محادثة مشروعك.",
-                tapToExpand = "اضغط لتكبير المحادثة",
-                settingsSectionTitle = "أفاتار Jarvis 3D العائم",
-                settingsEnable3d = "تفعيل الأفاتار 3D والنافذة العائمة المرنة",
-                settingsEnable3dSub = "يعرض شخصية ثلاثية الأبعاد تتحرك شفتاها وتعمل على حاسوبها وتتحول لمحادثة عائمة قابلة للتكبير والتصغير"
+                emptyChatTip = "اضغط على الميكروفون للتحدث أو اكتب /clear لتنظيف منطقة الرسالة. ستتابع الخطط والمهام والبحث في الخلفية دون تعليق محادثة مشروعك.",
+                tapToExpand = "اضغط لفتح الدردشة",
+                settingsSectionTitle = "رفيقة الأنمي 2D العائمة",
+                settingsEnable3d = "تفعيل رفيقة الأنمي 2D والنافذة العائمة",
+                settingsEnable3dSub = "تعرض شخصية أنمي كيوت ثنائية الأبعاد تتفاعل بالوضعيات وتتحول لدردشة عائمة مع دعم /clear",
+                clearChat = "تنظيف (/clear)"
             )
         } else {
             AvatarStrings(
-                title = "Jarvis 3D",
+                title = "Anime 2D Companion",
                 poseIdle = "Online & ready",
                 poseListening = "Listening…",
                 poseSpeaking = "Speaking",
@@ -145,11 +147,11 @@ internal fun rememberAvatarStrings(): AvatarStrings {
                 chipWebSearch = "Web Search",
                 chipCheckProjects = "Check Projects",
                 chipLiveCall = "Live Call",
-                inputHint = "Message or command Jarvis…",
+                inputHint = "Message or /clear to clean…",
                 autoPlanHint = "Describe a goal for an autopilot plan…",
-                webSearchHint = "What should Jarvis search on the web?",
+                webSearchHint = "What should she search on the web?",
                 activeMission = "Active Mission Plan",
-                noMission = "No active plan yet. Tap Auto-Plan to let Jarvis plan and orchestrate tasks autonomously.",
+                noMission = "No active plan yet. Tap Auto-Plan to let your companion plan and orchestrate tasks autonomously.",
                 autopilotOn = "Autopilot ON",
                 autopilotOff = "Autopilot OFF",
                 backgroundTasks = "Background Tasks",
@@ -161,7 +163,7 @@ internal fun rememberAvatarStrings(): AvatarStrings {
                 dismiss = "Dismiss",
                 fixMcpBtn = "Auto-Fix jarvis_mcp Connection",
                 fixingMcp = "Probing & repairing jarvis_mcp…",
-                themeLabel = "3D Avatar Theme",
+                themeLabel = "2D Companion Theme",
                 sizeLabel = "Floating Avatar Size",
                 sizeSmall = "Small",
                 sizeNormal = "Normal",
@@ -176,11 +178,12 @@ internal fun rememberAvatarStrings(): AvatarStrings {
                 expandSize = "Expand Window",
                 restoreSize = "Compact Size",
                 openFullChat = "Open Chat",
-                emptyChatTip = "Talk live or type below. Jarvis manages plans, background tasks, and web search without blocking your project chat.",
+                emptyChatTip = "Tap the mic to speak or type /clear to clean the message area. She manages plans, background tasks, and web search.",
                 tapToExpand = "Tap to open floating chat",
-                settingsSectionTitle = "Jarvis 3D Companion",
-                settingsEnable3d = "Enable 3D Avatar & Resizable Floating Chat",
-                settingsEnable3dSub = "Shows a lip-synced 3D companion that works on a laptop, searches the web, and morphs into a resizable floating chat"
+                settingsSectionTitle = "Anime 2D Companion",
+                settingsEnable3d = "Enable 2D Anime Avatar & Floating Chat",
+                settingsEnable3dSub = "Shows a cute 2D anime girl with 6 expressive poses that morphs into a resizable floating chat with /clear",
+                clearChat = "Clear (/clear)"
             )
         }
     }

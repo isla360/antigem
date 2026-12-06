@@ -72,6 +72,10 @@ class ClaudeChatBackend(
     private val _isStreaming = MutableStateFlow(false)
     override val isStreaming: StateFlow<Boolean> = _isStreaming.asStateFlow()
 
+    /** Set by Teams for a member's chat (before its first message): persona, the member's MCP server, tool limits. */
+    @Volatile
+    var teamSetup: CrewSpawnFrame? = null
+
     private val _isTurnActive = MutableStateFlow(false)
     /** A turn is in progress (including while waiting for an approval). */
     val isCurrentChatActivelyRunning: StateFlow<Boolean> = _isTurnActive.asStateFlow()
@@ -1400,6 +1404,9 @@ class ClaudeChatBackend(
                     when (ev) {
                         is ClaudeSocketEvent.Opened -> {
                             socket = ev.socket
+                            // a Teams member's chat: its setup reaches the bridge before any prompt starts the process
+                            (teamSetup ?: ai.antigem.data.agent.AgentTeamLinks.claude?.invoke(id))
+                                ?.let { ev.socket.send(ClaudeJson.encodeToString(BridgeConfigFrame(crew = it))) }
                             while (outbox.isNotEmpty()) ev.socket.send(outbox.removeFirst())
                         }
                         is ClaudeSocketEvent.Frame -> if (attachedId == id) handleFrame(ev.frame)
@@ -1526,6 +1533,22 @@ class ClaudeChatBackend(
                 processLive = st.live
                 when (frame.event) {
                     "attached" -> {
+                        if (lastSeq >= 0 && st.next_seq <= lastSeq) {
+                            // the bridge numbers this chat's lines from the start again (it was restarted, or forgot
+                            // the chat): its new lines would all look already seen and be dropped, leaving the chat on
+                            // "Claude Code is starting…" until it is opened again. Reload from the transcript; a chat
+                            // not on disk yet just follows the new numbering
+                            Log.w(TAG, "the bridge restarted its numbering (${st.next_seq} <= $lastSeq): reloading")
+                            val id = attachedId ?: return
+                            if (isOnDisk(id)) {
+                                backendScope.launch(worker) { loadAndAttach(id) }
+                            } else {
+                                lastSeq = st.buffer_start_seq - 1
+                                socket = null
+                                connect(id, st.buffer_start_seq)
+                            }
+                            return
+                        }
                         if (lastSeq >= 0 && lastSeq + 1 < st.buffer_start_seq) {
                             // output was dropped from the buffer while we were away: reload from the transcript
                             // (a chat not written to disk yet keeps what it shows)

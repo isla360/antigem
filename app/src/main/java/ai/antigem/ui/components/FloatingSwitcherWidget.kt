@@ -28,7 +28,11 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Terminal
@@ -54,7 +58,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -81,8 +87,13 @@ val FloatingSwitcherHandleIcons: List<Pair<String, ImageVector>> = listOf(
     "layers" to Icons.Outlined.Layers,
     "hub" to Icons.Outlined.Hub,
     "drag" to Icons.Outlined.DragIndicator,
-    "spark" to Icons.Outlined.AutoAwesome
+    "spark" to Icons.Outlined.AutoAwesome,
+    // the first switcher's pill: an arrow toward where the bar opens (this one is only its sample in the picker)
+    FLOATING_SWITCHER_ARROW_ICON to Icons.Outlined.ChevronLeft
 )
+
+/** Handle icon id of the direction arrow, which turns with the pill's corner and the bar's orientation. */
+const val FLOATING_SWITCHER_ARROW_ICON = "arrow"
 
 fun floatingSwitcherHandleIcon(id: String): ImageVector =
     FloatingSwitcherHandleIcons.firstOrNull { it.first == id }?.second ?: FloatingSwitcherHandleIcons.first().second
@@ -110,6 +121,8 @@ fun FloatingSwitcherWidget(
     handleIconOverride: ImageVector? = null, // a fixed pill icon instead of handleIcon (the overview pill)
     scale: Float = 1f, // size of the pill and its panel together (Settings → Appearance), 1 = normal
     tapOpensOverview: Boolean = false, // a tap calls onOpenOverview instead of opening the icon panel
+    positionLocked: Boolean = false, // dragging moves nothing (Settings → Appearance or the panel's lock button)
+    onPositionLockedChange: ((Boolean) -> Unit)? = null, // null: no lock button in the open panel
     onOpenOverview: () -> Unit = {},
     onNavigateToChat: () -> Unit,
     onNavigateToIde: () -> Unit,
@@ -119,6 +132,8 @@ fun FloatingSwitcherWidget(
     onNavigateToFiles: () -> Unit = {},
     onNavigateToRun: () -> Unit = {},
     onNavigateToPrivateSpace: () -> Unit = {},
+    onNavigateToNetwork: () -> Unit = {},
+    onNavigateToTeams: () -> Unit = {},
     onNavigateBack: () -> Unit = {},
     onPositionSaved: (Float, Float) -> Unit,
     onOrientationChange: (String) -> Unit = {},
@@ -132,6 +147,9 @@ fun FloatingSwitcherWidget(
     val density = remember(baseDensity, scale) {
         Density(baseDensity.density * scale.coerceIn(0.5f, 2f), baseDensity.fontScale)
     }
+    // TalkBack only: every button at least 48dp on screen, whatever the chosen size (its dp are scaled, see above)
+    val talkBackOn = rememberTalkBackOn()
+    val a11yTarget = (48f / scale.coerceIn(0.5f, 2f)).dp
     val haptic = LocalHapticFeedback.current
 
     var isExpanded by remember { mutableStateOf(false) }
@@ -185,12 +203,25 @@ fun FloatingSwitcherWidget(
             "files" -> onNavigateToFiles()
             "run" -> onNavigateToRun()
             "private" -> onNavigateToPrivateSpace()
+            "network" -> onNavigateToNetwork()
+            "teams" -> onNavigateToTeams()
         }
     }
     // The gesture handler lives in a long-running pointerInput(Unit); always call the latest callback.
     val currentOnNavigateBack by rememberUpdatedState(onNavigateBack)
     val currentTapOpensOverview by rememberUpdatedState(tapOpensOverview)
     val currentOnOpenOverview by rememberUpdatedState(onOpenOverview)
+    val currentPositionLocked by rememberUpdatedState(positionLocked)
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    // The pill's icon. The "arrow" choice points toward where the bar opens (away from the anchored corner).
+    val pillIcon: ImageVector = handleIconOverride ?: if (handleIcon == FLOATING_SWITCHER_ARROW_ICON) {
+        if (isVertical) {
+            if (anchorBottom) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore
+        } else {
+            if (anchorRight) Icons.Outlined.ChevronLeft else Icons.Outlined.ChevronRight
+        }
+    } else floatingSwitcherHandleIcon(handleIcon)
 
     // Directional arrow in the expanded panel: collapse points back to the anchor.
     val collapseArrowIcon: ImageVector = if (isVertical) {
@@ -208,6 +239,8 @@ fun FloatingSwitcherWidget(
     val bottomAreaTopInRootPx = if (imeBottomPx > navBarsBottomPx) bottomAreaTopPx() else null
     val bottomAreaGapPx = with(density) { 8.dp.toPx() }
     var containerTopInRoot by remember { mutableFloatStateOf(0f) }
+    // Behind the status bar a touch opens the notification shade instead, so the widget could not be dragged back
+    val statusBarsTopPx = WindowInsets.statusBars.getTop(density).toFloat()
 
     BoxWithConstraints(
         modifier = modifier
@@ -224,6 +257,8 @@ fun FloatingSwitcherWidget(
         val currentContainerH by rememberUpdatedState(containerH)
         val currentRatioH by rememberUpdatedState(ratioH)
         val currentBottomInset by rememberUpdatedState(effectiveBottomInset)
+        // Highest top allowed: just below the status bar (this container's coordinates)
+        val currentMinY by rememberUpdatedState((statusBarsTopPx - containerTopInRoot).coerceAtLeast(0f))
         val currentOnPositionSaved by rememberUpdatedState(onPositionSaved)
         // Lowest bottom edge allowed by the screen's bottom input area (this container's coordinates); null = none.
         val currentBottomAreaLimit by rememberUpdatedState(
@@ -241,7 +276,7 @@ fun FloatingSwitcherWidget(
         fun widgetTopLeft(w: Int, h: Int): Pair<Float, Float> {
             val rawX = if (anchorRight) pillX + collapsedSize.width - w else pillX
             val rawY = if (anchorBottom) pillY + collapsedSize.height - h else pillY
-            return rawX.coerceIn(0f, maxXFor(w)) to rawY.coerceIn(0f, maxYFor(h))
+            return rawX.coerceIn(0f, maxXFor(w)) to rawY.coerceIn(currentMinY, maxOf(currentMinY, maxYFor(h)))
         }
 
         fun recomputeAnchors() {
@@ -281,7 +316,7 @@ fun FloatingSwitcherWidget(
             val h = widgetSize.height
             val (curX, curY) = widgetTopLeft(w, h)
             val newX = (curX + delta.x).coerceIn(0f, maxXFor(w))
-            val newY = (curY + delta.y).coerceIn(0f, maxYFor(h))
+            val newY = (curY + delta.y).coerceIn(currentMinY, maxOf(currentMinY, maxYFor(h)))
             pillX = if (anchorRight) newX + w - collapsedSize.width else newX
             pillY = if (anchorBottom) newY + h - collapsedSize.height else newY
         }
@@ -316,6 +351,7 @@ fun FloatingSwitcherWidget(
         val collapseButton: @Composable () -> Unit = {
             Box(
                 modifier = Modifier
+                    .a11yMinTouchTarget(talkBackOn, a11yTarget)
                     .size(32.dp)
                     .clip(CircleShape)
                     .combinedClickable(
@@ -338,6 +374,35 @@ fun FloatingSwitcherWidget(
             }
         }
 
+        // Next to the collapse arrow: locks / unlocks the pill's position (shown only when the caller can save it)
+        val lockButton: @Composable () -> Unit = {
+            if (onPositionLockedChange != null) {
+                val label = if (positionLocked) L.components.floatingSwitcherWidget.unlockThePillsPosition
+                else L.components.floatingSwitcherWidget.lockThePillsPosition
+                Box(
+                    modifier = Modifier
+                        .a11yMinTouchTarget(talkBackOn, a11yTarget)
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            onClickLabel = label,
+                            onClick = {
+                                lastInteractionTimestamp = System.currentTimeMillis()
+                                onPositionLockedChange(!positionLocked)
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (positionLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                        contentDescription = label,
+                        tint = if (positionLocked) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
         val switcherItems: @Composable () -> Unit = {
             items.forEach { itemId ->
                 val id = itemId.lowercase()
@@ -350,6 +415,8 @@ fun FloatingSwitcherWidget(
                     "files" -> currentViewMode == AppViewMode.FILES
                     "run" -> currentViewMode == AppViewMode.RUN
                     "private" -> currentViewMode == AppViewMode.PRIVATE_SPACE
+                    "network" -> currentViewMode == AppViewMode.NETWORK
+                    "teams" -> currentViewMode == AppViewMode.TEAMS
                     else -> false
                 }
                 val iconVector: ImageVector = when (id) {
@@ -361,6 +428,8 @@ fun FloatingSwitcherWidget(
                     "files" -> Icons.Outlined.FolderOpen
                     "run" -> Icons.Outlined.PlayCircle
                     "private" -> Icons.Outlined.Shield
+                    "network" -> Icons.Outlined.SwapVert
+                    "teams" -> Icons.Outlined.Groups
                     else -> Icons.Outlined.ChatBubbleOutline
                 }
                 val contentDesc = when (id) {
@@ -372,6 +441,8 @@ fun FloatingSwitcherWidget(
                     "files" -> L.common.files
                     "run" -> L.common.run
                     "private" -> L.privateSpace.title
+                    "network" -> L.netcap.ui.title
+                    "teams" -> L.common.teams
                     else -> itemId
                 }
                 FloatingSwitcherItemButton(
@@ -382,7 +453,8 @@ fun FloatingSwitcherWidget(
                         lastInteractionTimestamp = System.currentTimeMillis()
                         navigateTo(id)
                     },
-                    onLongClick = toggleOrientation
+                    onLongClick = toggleOrientation,
+                    modifier = Modifier.a11yMinTouchTarget(talkBackOn, a11yTarget)
                 )
             }
         }
@@ -456,7 +528,12 @@ fun FloatingSwitcherWidget(
                             change.consume()
                             overSlop = over
                         }
-                        if (dragStart != null) {
+                        if (dragStart != null && currentPositionLocked) {
+                            // locked: the drag moves nothing (and still doesn't press what is under the finger)
+                            pillPress?.let { pillInteractionSource.tryEmit(PressInteraction.Cancel(it)) }
+                            android.widget.Toast.makeText(context, L.components.floatingSwitcherWidget.pillPositionLocked, android.widget.Toast.LENGTH_SHORT).show()
+                            drag(dragStart.id) { change -> change.consume() }
+                        } else if (dragStart != null) {
                             pillPress?.let { pillInteractionSource.tryEmit(PressInteraction.Cancel(it)) }
                             isDragging = true
                             moveBy(overSlop)
@@ -491,15 +568,19 @@ fun FloatingSwitcherWidget(
                     shadowElevation = 8.dp
                 ) {
                     if (!isExpanded) {
-                        // Collapsed Compact Pill with the chosen icon (never an arrow, so it can't be mistaken for the chat's
-                        // jump-to-top/bottom button). Touch is handled by the widget's gesture handler above
-                        // (tap / double-tap / drag).
+                        // Collapsed Compact Pill with the chosen icon (by default not an arrow, so it can't be mistaken for
+                        // the chat's jump-to-top/bottom button; the "arrow" choice brings the first switcher's back).
+                        // Touch is handled by the widget's gesture handler above (tap / double-tap / drag).
                         // 44dp = same footprint as the expanded panel's arrow cell, so the pill doesn't shift on toggle.
                         Row(
                             modifier = Modifier
+                                .a11yMinTouchTarget(talkBackOn, a11yTarget)
                                 .clip(RoundedCornerShape(24.dp))
                                 .indication(pillInteractionSource, ripple())
-                                .semantics {
+                                // TalkBack: one button with the icon's name (unmerged, the name sat on the icon, read
+                                // as an image, and the action on a nameless node around it)
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
                                     onClick(label = if (tapOpensOverview) L.components.floatingSwitcherWidget.openPageOverview else L.components.floatingSwitcherWidget.expandSwitcher) {
                                         if (tapOpensOverview) onOpenOverview() else expand()
                                         true
@@ -514,7 +595,7 @@ fun FloatingSwitcherWidget(
                             horizontalArrangement = Arrangement.Center
                         ) {
                             Icon(
-                                imageVector = handleIconOverride ?: floatingSwitcherHandleIcon(handleIcon),
+                                imageVector = pillIcon,
                                 contentDescription = if (tapOpensOverview) L.components.floatingSwitcherWidget.openPageOverview else L.components.floatingSwitcherWidget.expandSwitcher,
                                 tint = ClaudeTerracotta,
                                 modifier = Modifier.size(20.dp)
@@ -538,11 +619,13 @@ fun FloatingSwitcherWidget(
                                 }
                                 if (!anchorBottom) {
                                     collapseButton()
+                                    lockButton()
                                     divider()
                                     switcherItems()
                                 } else {
                                     switcherItems()
                                     divider()
+                                    lockButton()
                                     collapseButton()
                                 }
                             }
@@ -564,9 +647,11 @@ fun FloatingSwitcherWidget(
                                 if (anchorRight) {
                                     switcherItems()
                                     divider()
+                                    lockButton()
                                     collapseButton()
                                 } else {
                                     collapseButton()
+                                    lockButton()
                                     divider()
                                     switcherItems()
                                 }
@@ -585,13 +670,14 @@ private fun FloatingSwitcherItemButton(
     contentDescription: String,
     isSelected: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         shape = CircleShape,
         color = if (isSelected) ClaudeTerracotta.copy(alpha = 0.20f) else Color.Transparent,
         border = if (isSelected) BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.5f)) else null,
-        modifier = Modifier
+        modifier = modifier
             .size(36.dp)
             .clip(CircleShape)
             // TalkBack: the page shown now reads "Selected"

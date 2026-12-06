@@ -153,6 +153,13 @@ class BrowserTabSession(
     var agentZoomPinned = false
     var pendingDialog by mutableStateOf<BrowserJsDialog?>(null)
 
+    /** What an agent asked this tab not to load ([ResourceBlocker] flags; 0 = everything loads) and how much it stopped. */
+    @Volatile var blockMask: Int = 0
+    val blockedCount = java.util.concurrent.atomic.AtomicInteger()
+
+    /** The tab whose page opened this one (window.open / target=_blank), for DevTools clients' popup events. */
+    @Volatile var openerTabId: String? = null
+
     /** True while the user must not interact with the page (overlay shown, keyboard kept away). */
     val blocksUserInput: Boolean
         get() = aiBusy || (aiLocked && !userUnlocked)
@@ -251,6 +258,7 @@ class BrowserTabSession(
         put("consoleErrorCount", consoleLogs.count { it.level == "ERROR" })
         put("networkErrorCount", networkErrors.size)
         if (agentLocked) put("lockedByAgent", true)
+        if (blockMask != 0) put("blocking", ResourceBlocker.describe(blockMask)).put("blockedRequests", blockedCount.get())
         pendingDialog?.let { put("dialog", JSONObject().put("type", it.type).put("message", it.message.take(300))) }
     }
 }
@@ -573,9 +581,7 @@ class BrowserSessionManager private constructor() {
         val focusable: Boolean,
         val focusableInTouchMode: Boolean,
         val supportZoom: Boolean,
-        val builtInZoomControls: Boolean,
-        val softInputMode: Int?,
-        val altFocusableIm: Boolean?
+        val builtInZoomControls: Boolean
     )
 
     private val automationInputStates = mutableMapOf<String, AutomationInputState>()
@@ -604,6 +610,8 @@ class BrowserSessionManager private constructor() {
         // no longer on for good: only while plugins, browser_mcp or REA use DevTools (WebDebug); debug builds keep it on
         if (ai.antigem.BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
         loadShortcutsIfNeeded(context)
+        // the Automation endpoint listens again if the user left it on (off the main thread; once)
+        ai.antigem.ui.browser.mcp.CdpEndpoint.restore(context)
     }
 
     fun getActiveTab(): BrowserTabSession? {
@@ -653,10 +661,13 @@ class BrowserSessionManager private constructor() {
     }
 
     fun closeAllTabs() {
+        // tabs is cleared below, before this post runs: work on a copy
+        val closing = tabs.toList()
         mainHandler.post {
-            tabs.forEach { tabToRemove ->
+            closing.forEach { tabToRemove ->
                 try {
-                    setAutomationInput(tabToRemove, false)
+                    // now, not posted again: the WebView is destroyed just below
+                    restoreAutomationInput(tabToRemove.id)
                     tabToRemove.webView?.onPause()
                     tabToRemove.webView?.let { wv ->
                         (wv.parent as? ViewGroup)?.removeView(wv)
@@ -713,7 +724,7 @@ class BrowserSessionManager private constructor() {
     fun clearAllBrowsingData(context: Context, onDone: () -> Unit = {}) {
         mainHandler.post {
             val ctx = context.applicationContext
-            tabs.forEach { setAutomationInput(it, false) }
+            tabs.forEach { restoreAutomationInput(it.id) }
             // HTTP cache is shared by all WebViews, but clearing it needs an instance
             val tabView = tabs.firstNotNullOfOrNull { it.webView }
             val cacheView = tabView ?: WebView(ctx)
@@ -861,13 +872,23 @@ class BrowserSessionManager private constructor() {
 
     /** Whether a DevTools session (the extension host's or the browser MCP's) may be attached to [tab]. */
     private fun hasDevTools(tab: BrowserTabSession) =
-        BrowserExtensionManager.instance.isHostRunning() || BrowserCdp.isAttached(tab.id)
+        BrowserExtensionManager.instance.isHostRunning() || BrowserCdp.isAttached(tab.id) ||
+            ai.antigem.data.rea.ReaWebBridge.hasDevTools(tab.id)
 
     /** Detaches every DevTools session from [tab] (Google sign-in must load without one), then runs [then] on the main thread. */
     private fun releaseDevTools(tab: BrowserTabSession, then: () -> Unit) {
+        // REA's and the Automation endpoint's connections to this tab (closing a socket does not block)
+        ai.antigem.data.rea.ReaWebBridge.releaseTab(tab.id)
         BrowserCdp.releaseThen(tab.id) {
             if (BrowserExtensionManager.instance.isHostRunning()) BrowserExtensionManager.instance.releaseTab(tab, then) else then()
         }
+    }
+
+    /** Sets what [tab] does not load ([ResourceBlocker] flags). Main thread; images switch at once, the rest from the next request. */
+    fun setResourceBlocking(tab: BrowserTabSession, mask: Int) {
+        if (tab.blockMask != mask) tab.blockedCount.set(0)
+        tab.blockMask = mask
+        tab.webView?.settings?.blockNetworkImage = mask and ResourceBlocker.IMAGES != 0
     }
 
     fun toggleDesktopMode(tab: BrowserTabSession?, context: Context? = null) {
@@ -1024,6 +1045,8 @@ class BrowserSessionManager private constructor() {
                 javaScriptCanOpenWindowsAutomatically = true
 
                 BrowserIdentity.applyTo(this, context, tab.isDesktopMode)
+                // an agent's browser_open_url block=["images"] (popups inherit it from their opener)
+                blockNetworkImage = tab.blockMask and ResourceBlocker.IMAGES != 0
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     isAlgorithmicDarkeningAllowed = false
@@ -1217,7 +1240,22 @@ class BrowserSessionManager private constructor() {
                     tab.cancelLoadingWatchdog(mainHandler)
                     tab.lastError = err
                     tab.isLoading = false
-                    return super.onRenderProcessGone(view, detail)
+                    // every WebView of the app shares one renderer: one that leaves its death unhandled (returns false)
+                    // makes Chromium kill the whole app, also when another view's page (a chat block) was what died.
+                    // This view can't be used again: it leaves its tab, which builds a new one when it is shown again
+                    // (ensureWebViewAttached)
+                    if (view != null) {
+                        if (tab.webView === view) tab.webView = null
+                        ai.antigem.ui.components.ChatWebViewCache.destroyView(view, rendererAlive = false)
+                    }
+                    return true
+                }
+
+                // Resources an agent asked this tab not to load (browser_open_url block=…): one field read while it blocks nothing
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                    val mask = tab.blockMask
+                    if (mask == 0 || request == null) return null
+                    return ResourceBlocker.check(mask, request)?.also { tab.blockedCount.incrementAndGet() }
                 }
 
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -1303,6 +1341,8 @@ class BrowserSessionManager private constructor() {
                     if (!isUserGesture) return false
                     val popupTab = BrowserTabSession(initialUrl = "", initialTitle = "New Tab").also {
                         it.isDesktopMode = tab.isDesktopMode
+                        it.blockMask = tab.blockMask
+                        it.openerTabId = tab.id
                     }
                     // the opener's context: the Activity it is shown in now, not the one it was made on
                     transport.webView = createWebView(view?.context ?: context, popupTab, isDark, loadInitialUrl = false)
@@ -1856,7 +1896,12 @@ class BrowserSessionManager private constructor() {
         return context as? Activity
     }
 
-    /** Native input/gesture lock for Flow automation; JavaScript focus and trusted touch still work. */
+    /**
+     * Native input/gesture lock for Flow automation; JavaScript focus and trusted touch still work. Like the agent lock
+     * ([ai.antigem.ui.browser.mcp.BrowserAgentLock]) only this tab's page is cut off from the keyboard (no focus, no
+     * input connection, inputmode=none): the app window is left alone so chat and Jarvis keep their keyboard while a
+     * plugin drives the browser.
+     */
     fun setAutomationInput(tab: BrowserTabSession, enabled: Boolean) {
         mainHandler.post {
             if (!enabled || !tab.aiBusy) {
@@ -1865,17 +1910,14 @@ class BrowserSessionManager private constructor() {
             }
             val view = tab.webView ?: return@post
             val previous = automationInputStates[tab.id]
-            val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             if (previous?.view !== view) {
                 automationInputStates[tab.id] = AutomationInputState(
                     view, view.isFocusable, view.isFocusableInTouchMode,
-                    view.settings.supportZoom(), view.settings.builtInZoomControls,
-                    previous?.softInputMode ?: activityOf(view)?.window?.attributes?.softInputMode,
-                    previous?.altFocusableIm ?: activityOf(view)?.window?.attributes?.flags?.let {
-                        it and WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM != 0
-                    }
+                    view.settings.supportZoom(), view.settings.builtInZoomControls
                 )
-                imm?.hideSoftInputFromWindow(view.windowToken, 0)
+                val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                // Only hide a keyboard the page opened: the user may be typing elsewhere in the app
+                if (view.hasFocus()) imm?.hideSoftInputFromWindow(view.windowToken, 0)
                 view.clearFocus()
                 view.isFocusableInTouchMode = false
                 view.isFocusable = false
@@ -1884,33 +1926,27 @@ class BrowserSessionManager private constructor() {
             }
             view.settings.setSupportZoom(false)
             view.settings.builtInZoomControls = false
-            // Block IME interaction at the window too: newly mounted picker inputs can focus
-            // before the page's inputmode observer runs.
-            activityOf(view)?.window?.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
-            activityOf(view)?.window?.setSoftInputMode(
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-            )
             view.evaluateJavascript(BrowserAutomationScripts.inputLock(true), null)
         }
     }
 
+    /** Main thread. A destroyed WebView throwing here must not break the caller (closing tabs). */
     private fun restoreAutomationInput(tabId: String): Boolean {
         val state = automationInputStates.remove(tabId) ?: return false
         val view = state.view
-        view.evaluateJavascript(BrowserAutomationScripts.inputLock(false), null)
-        view.clearFocus()
-        view.settings.setSupportZoom(state.supportZoom)
-        view.settings.builtInZoomControls = state.builtInZoomControls
-        view.isFocusableInTouchMode = state.focusableInTouchMode
-        view.isFocusable = state.focusable
-        state.softInputMode?.let { activityOf(view)?.window?.setSoftInputMode(it) }
-        state.altFocusableIm?.let { enabled ->
-            val flag = WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
-            activityOf(view)?.window?.setFlags(if (enabled) flag else 0, flag)
-        }
-        val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.hideSoftInputFromWindow(view.windowToken, 0)
-        imm?.restartInput(view)
+        runCatching {
+            view.evaluateJavascript(BrowserAutomationScripts.inputLock(false), null)
+            val hadFocus = view.hasFocus()
+            view.clearFocus()
+            view.settings.setSupportZoom(state.supportZoom)
+            view.settings.builtInZoomControls = state.builtInZoomControls
+            view.isFocusableInTouchMode = state.focusableInTouchMode
+            view.isFocusable = state.focusable
+            val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            // Only a keyboard the page had: hiding by window token would also close the user's chat keyboard
+            if (hadFocus) imm?.hideSoftInputFromWindow(view.windowToken, 0)
+            imm?.restartInput(view)
+        }.onFailure { Log.w(TAG, "restoring automation input for tab $tabId", it) }
         return true
     }
 

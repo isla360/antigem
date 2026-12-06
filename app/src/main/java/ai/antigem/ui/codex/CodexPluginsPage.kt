@@ -65,6 +65,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import ai.antigem.i18n.L
+import ai.antigem.ui.settings.SettingsSection
+import ai.antigem.ui.settings.search.searchableSetting
 
 private fun toast(msg: String, ok: Boolean = true) =
     AppToastHelper.showToast(msg, if (ok) ChatToastType.SUCCESS else ChatToastType.ERROR)
@@ -86,7 +88,7 @@ private data class CxPlugin(
 private data class CxMarketplace(val name: String, val title: String, val path: String?, val plugins: List<CxPlugin>)
 
 private data class CxPluginData(val marketplaces: List<CxMarketplace>, val loadErrors: List<String>) {
-    val all: List<CxPlugin> = marketplaces.flatMap { it.plugins }
+    val all: List<CxPlugin> = marketplaces.flatMap { it.plugins }.distinctBy { it.id }
 }
 
 private fun parsePluginList(result: JsonElement): CxPluginData {
@@ -111,9 +113,9 @@ private fun parsePluginList(result: JsonElement): CxPluginData {
                 marketplace = name,
                 marketplacePath = path
             )
-        }
+        }.distinctBy { it.id }
         CxMarketplace(name, mo.o("interface").str("displayName") ?: name, path, plugins)
-    }
+    }.distinctBy { it.name } // marketplace and plugin rows are keyed by name / id: a repeat would crash the list
     val errors = o.a("marketplaceLoadErrors").orEmpty().mapNotNull { (it as? JsonObject)?.str("message") }
     return CxPluginData(markets, errors)
 }
@@ -264,7 +266,10 @@ fun CodexPluginsPage(backend: CodexChatBackend) {
                         Hint(L.codex.plugins.aMarketplaceIsAGitRepository)
                     }
                     item(key = "add") {
-                        ClaudeCard {
+                        ClaudeCard(Modifier.searchableSetting(
+                            SettingsSection.CODEX_PAGE, L.codex.plugins.addAMarketplace, hint = L.codex.plugins.githubOwnerRepoOwnerRepoBranch,
+                            keywords = "plugin catalog repository", page = "PLUGINS"
+                        )) {
                             Text(L.codex.plugins.addAMarketplace, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             Hint(L.codex.plugins.githubOwnerRepoOwnerRepoBranch)
                             lastFailed?.let { failed ->

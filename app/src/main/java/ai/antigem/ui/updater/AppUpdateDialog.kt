@@ -72,7 +72,8 @@ fun AppUpdateDialog(
         },
         properties = DialogProperties(
             dismissOnBackPress = !updateInfo.isCritical && downloadState !is DownloadState.Downloading,
-            dismissOnClickOutside = !updateInfo.isCritical && downloadState !is DownloadState.Downloading
+            // only its buttons (or Back) close it: a stray tap outside must not hide an update
+            dismissOnClickOutside = false
         )
     ) {
         Surface(
@@ -372,7 +373,7 @@ fun AppUpdateDialog(
                         onClick = {
                             val intent = android.content.Intent(
                                 android.content.Intent.ACTION_VIEW,
-                                android.net.Uri.parse("https://github.com/santoshkurmi/antigem")
+                                android.net.Uri.parse("https://github.com/antigem/antigem")
                             ).apply {
                                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                             }

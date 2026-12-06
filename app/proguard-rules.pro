@@ -92,6 +92,9 @@
 
 # Shizuku starts this class by name (from this APK) in a process of its own
 -keep class ai.antigem.data.adb.DeviceShellService { <init>(...); }
+# The virtual screen helper: Shizuku starts the service by name, app_process the main class (docs/vscreen)
+-keep class ai.antigem.data.vscreen.VScreenService { <init>(...); }
+-keep class ai.antigem.data.vscreen.VScreenMain { public static void main(java.lang.String[]); }
 
 # Keep CREATOR on every Parcelable, so view states saved by library or system views
 # (e.g. androidx ViewPager$SavedState) can be read back when the activity is recreated
@@ -105,8 +108,26 @@
 -keep class * extends androidx.glance.appwidget.GlanceAppWidget { <init>(); }
 -keep class * implements androidx.glance.appwidget.action.ActionCallback { <init>(); }
 
-# Jarvis 3D WebView companion & JS interface
+# Jarvis 2D/3D companion avatar
 -keep class ai.antigem.ui.avatar3d.** { *; }
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
+
+# Hub WebSocket transport (data/remote/core/hubws): its proto3 JSON codec reads the generated messages' @WireField
+# fields, their ADAPTERs and enum constants by reflection (classes named in the annotations). Unused messages may
+# still be removed; the ones kept keep their names and these members.
+-keepnames class exa.language_server_pb.**
+-keepclassmembers class exa.language_server_pb.** {
+    @com.squareup.wire.WireField <fields>;
+    public static final com.squareup.wire.ProtoAdapter ADAPTER;
+}
+-keepclassmembers enum exa.language_server_pb.** {
+    public static **[] values();
+    <fields>;
+}
+
+# On-device models (LiteRT-LM): its native library calls back into these classes by name (message callbacks, tools)
+# and the AAR ships no keep rules.
+-keep class com.google.ai.edge.litertlm.** { *; }
+-dontwarn com.google.ai.edge.litertlm.**

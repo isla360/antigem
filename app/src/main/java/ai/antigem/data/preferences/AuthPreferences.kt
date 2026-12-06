@@ -1,15 +1,31 @@
 package ai.antigem.data.preferences
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.map
 
-private val Context.dataStore by preferencesDataStore(name = "auth_prefs")
+/** The app context for [AuthPreferences.rebuildSettings]: set by every AuthPreferences before its first read. */
+@Volatile
+private var settingsContext: Context? = null
+
+/**
+ * The settings file can come back damaged (all zero bytes) after the phone turns off or restarts while saving: a
+ * storage-level failure, and every read then threw, so the app crashed at each start. Instead it is rebuilt from the
+ * SharedPreferences copy (see [AuthPreferences.rebuildSettings]) and the user is told once.
+ */
+private val Context.dataStore by preferencesDataStore(
+    name = "auth_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { e -> AuthPreferences.rebuildSettings(settingsContext, e) },
+)
 
 class AuthPreferences(private val context: Context) {
 
@@ -57,6 +73,8 @@ class AuthPreferences(private val context: Context) {
         val ENABLED_MODELS = androidx.datastore.preferences.core.stringSetPreferencesKey("enabled_models")
         val IS_DEV_MODE_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_dev_mode_enabled")
         val CHAT_FONT_SCALE = androidx.datastore.preferences.core.floatPreferencesKey("chat_font_scale")
+        /** Settings → Appearance → App text size; read at activity start from syncPrefs (see AppFontScale). */
+        val APP_FONT_SCALE = androidx.datastore.preferences.core.floatPreferencesKey("app_font_scale")
         val WORKING_ANIMATION_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("working_animation_enabled")
         val CHAT_DIVIDERS_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("chat_dividers_enabled")
         val IS_LOCAL_TOOLS_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_local_tools_enabled")
@@ -93,6 +111,8 @@ class AuthPreferences(private val context: Context) {
         val FLOATING_SWITCHER_ORIENTATION = stringPreferencesKey("floating_switcher_orientation")
         val FLOATING_SWITCHER_ITEMS = stringPreferencesKey("floating_switcher_items")
         val FLOATING_SWITCHER_HANDLE_ICON = stringPreferencesKey("floating_switcher_handle_icon")
+        val FLOATING_SWITCHER_KEEP_ABOVE_INPUT = androidx.datastore.preferences.core.booleanPreferencesKey("floating_switcher_keep_above_input")
+        val FLOATING_SWITCHER_LOCKED = androidx.datastore.preferences.core.booleanPreferencesKey("floating_switcher_locked")
         val CHAT_HEADER_ITEMS = stringPreferencesKey("chat_header_items")
         val FLOATING_SWITCHER_AUTO_COLLAPSE_SEC = androidx.datastore.preferences.core.intPreferencesKey("floating_switcher_auto_collapse_sec")
         val FLOATING_SWITCHER_POS_X = androidx.datastore.preferences.core.floatPreferencesKey("floating_switcher_pos_x")
@@ -104,6 +124,7 @@ class AuthPreferences(private val context: Context) {
         val OVERVIEW_PILL_POS_Y = androidx.datastore.preferences.core.floatPreferencesKey("overview_pill_pos_y")
         val PAGE_OVERVIEW_LAYOUT = stringPreferencesKey("page_overview_layout")
         val PAGE_OVERVIEW_KEEP_SCROLL = androidx.datastore.preferences.core.booleanPreferencesKey("page_overview_keep_scroll")
+        val PAGE_OVERVIEW_TWO_FINGER_TAP = androidx.datastore.preferences.core.booleanPreferencesKey("page_overview_two_finger_tap")
         val IS_FLOATING_DIAGNOSTICS_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_floating_diagnostics_enabled")
         val IS_NETWORK_INSPECTOR_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_network_inspector_enabled")
         val IS_FLOATING_NETWORK_INSPECTOR_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_floating_network_inspector_enabled")
@@ -114,6 +135,7 @@ class AuthPreferences(private val context: Context) {
         val HAS_SEEN_TERMINAL_LAUNCHER_ONBOARDING = androidx.datastore.preferences.core.booleanPreferencesKey("has_seen_terminal_launcher_onboarding")
         val IS_GEMMY_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_gemmy_enabled")
         val HAS_SEEN_GEMMY_INTRO = androidx.datastore.preferences.core.booleanPreferencesKey("has_seen_gemmy_intro")
+        val HAS_COMPLETED_SECURITY_REVIEW = androidx.datastore.preferences.core.booleanPreferencesKey("has_completed_security_review")
         val PET_SETTINGS_JSON = stringPreferencesKey("pet_settings_json")
         val TERMINAL_LAUNCHER_STYLE = stringPreferencesKey("terminal_launcher_style") // "ANTITERM" or "TERMUX"
         val IS_TERMINAL_LAUNCHER_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_terminal_launcher_enabled")
@@ -349,11 +371,68 @@ class AuthPreferences(private val context: Context) {
             httpUrl.startsWith("http://") -> httpUrl.replaceFirst("http://", "ws://")
             else -> "ws://$httpUrl"
         }
+
+        // ---- The settings file found damaged (see the corruption handler at the top of this file) ----
+
+        /** The settings were rebuilt after the file was damaged: MainActivity tells the user once (SettingsResetNoticeDialog). */
+        val settingsResetNotice = MutableStateFlow(false)
+        private const val SETTINGS_RESET_NOTICE = "settings_reset_notice"
+
+        /** Settings that also live in the SharedPreferences copy, with the same names and types. */
+        private val MIRRORED_STRINGS = listOf(
+            AGY_BINARY_PATH, AGY_BRIDGE_BINARY_PATH, AGY_BRIDGE_HTTP_URL, AGY_HUB_URL, APP_THEME_MODE, CHAT_HEADER_ITEMS,
+            CHROOT_USERNAME, CLAUDE_BINARY_PATH, ENVIRONMENT_TYPE, FLOATING_SWITCHER_HANDLE_ICON, FLOATING_SWITCHER_ITEMS,
+            FLOATING_SWITCHER_ORIENTATION, PAGE_OVERVIEW_LAYOUT, PAGE_OVERVIEW_MODE, SECURITY_TOKEN, TERMINAL_CURSOR_STYLE,
+            TERMINAL_DRAWER_SWIPE_AREA, TERMINAL_EXTRA_KEYS, TERMINAL_SESSION_SHORTCUTS, TERMINAL_THEME,
+        )
+        private val MIRRORED_BOOLEANS = listOf(
+            AUTO_SHOW_FLOATING_BUBBLE_ON_MINIMIZE, GROUP_AGENT_STEPS, IS_FLOATING_BUBBLE_ENABLED, IS_FLOATING_DIAGNOSTICS_ENABLED,
+            IS_FLOATING_NETWORK_INSPECTOR_ENABLED, IS_FLOATING_SWITCHER_ENABLED, IS_NETWORK_INSPECTOR_ENABLED, FLOATING_SWITCHER_KEEP_ABOVE_INPUT,
+            FLOATING_SWITCHER_LOCKED,
+            PAGE_OVERVIEW_KEEP_SCROLL, PAGE_OVERVIEW_TWO_FINGER_TAP, SHOW_MESSAGE_STATS, TERMINAL_CHAR_BASED_INPUT,
+            TERMINAL_SESSION_PILL_ENABLED,
+        )
+        private val MIRRORED_INTS = listOf(FLOATING_SWITCHER_AUTO_COLLAPSE_SEC, GROUP_STEPS_MIN, TERMINAL_BUFFER_SIZE, TERMINAL_FONT_SIZE)
+        private val MIRRORED_FLOATS = listOf(
+            APP_FONT_SCALE, FLOATING_SWITCHER_POS_X, FLOATING_SWITCHER_POS_Y, FLOATING_SWITCHER_SCALE,
+            OVERVIEW_PILL_POS_X, OVERVIEW_PILL_POS_Y, OVERVIEW_PILL_SCALE,
+        )
+
+        /**
+         * What replaces a damaged settings file: every setting the SharedPreferences copy has comes back from it, the Linux
+         * tools count as installed when their files are there (else the terminal button would offer the installer), the
+         * rest go back to their defaults. Runs inside DataStore's read, so it must not read the DataStore itself.
+         */
+        internal fun rebuildSettings(context: Context?, error: Throwable): Preferences {
+            android.util.Log.w("AuthPreferences", "settings file damaged, rebuilt from the SharedPreferences copy", error)
+            val prefs = mutablePreferencesOf()
+            settingsResetNotice.value = true
+            val ctx = context ?: return prefs
+            val sync = ctx.getSharedPreferences("anti_gem_sync_prefs", Context.MODE_PRIVATE)
+            val saved = sync.all
+            MIRRORED_STRINGS.forEach { k -> (saved[k.name] as? String)?.let { prefs[k] = it } }
+            MIRRORED_BOOLEANS.forEach { k -> (saved[k.name] as? Boolean)?.let { prefs[k] = it } }
+            MIRRORED_INTS.forEach { k -> (saved[k.name] as? Int)?.let { prefs[k] = it } }
+            MIRRORED_FLOATS.forEach { k -> (saved[k.name] as? Float)?.let { prefs[k] = it } }
+            val toolsInstalled = runCatching {
+                ai.antigem.data.local.LocalEnvironmentManager.isTermuxInstalled(ctx) ||
+                    ai.antigem.data.local.chroot.ChrootManager.activeInstall(ctx) != null
+            }.getOrDefault(false)
+            if (toolsInstalled) {
+                prefs[IS_LOCAL_TOOLS_INSTALLED] = true
+                prefs[IS_LOCAL_TOOLS_ENABLED] = true
+            }
+            // kept until the user closed the notice, so it is shown even when this happened with no MainActivity open
+            sync.edit().putBoolean(SETTINGS_RESET_NOTICE, true).commit()
+            return prefs
+        }
     }
 
     private val syncPrefs = context.getSharedPreferences("anti_gem_sync_prefs", Context.MODE_PRIVATE)
 
     init {
+        settingsContext = context.applicationContext
+        if (syncPrefs.getBoolean(SETTINGS_RESET_NOTICE, false)) settingsResetNotice.value = true
         val savedHub = syncPrefs.getString("agy_hub_url", null)
         val savedBridgeHttp = syncPrefs.getString("agy_bridge_http_url", null)
         if (!savedHub.isNullOrBlank()) currentHubUrl = migrateHubUrl(savedHub)
@@ -379,6 +458,12 @@ class AuthPreferences(private val context: Context) {
         // the PC in use (Connect to PC), unless one is set already: its address and token may have been refreshed since
         val pc = runCatching { ai.antigem.data.pc.PcConnect.loadOverride(syncPrefs) }.getOrNull()
         if (pc == null || pcOverride?.pcId != pc.pcId) pcOverride = pc
+    }
+
+    /** The user closed the "settings were reset" notice: not shown again. */
+    fun dismissSettingsResetNotice() {
+        settingsResetNotice.value = false
+        syncPrefs.edit().remove(SETTINGS_RESET_NOTICE).apply()
     }
 
     fun getEdgeHeaderSync(): Pair<String, String> = currentEdgeHeaderName to currentEdgeHeaderValue
@@ -740,6 +825,17 @@ class AuthPreferences(private val context: Context) {
     suspend fun saveChatFontScale(scale: Float) {
         context.dataStore.edit { prefs ->
             prefs[CHAT_FONT_SCALE] = scale
+        }
+    }
+
+    /** The copy the activity reads when it starts (see AppFontScale); written at once, before the restart. */
+    fun saveAppFontScaleSync(scale: Float) {
+        syncPrefs.edit().putFloat(ai.antigem.theme.AppFontScale.KEY, scale).commit()
+    }
+
+    suspend fun saveAppFontScale(scale: Float) {
+        context.dataStore.edit { prefs ->
+            prefs[APP_FONT_SCALE] = scale
         }
     }
 
@@ -1111,8 +1207,34 @@ class AuthPreferences(private val context: Context) {
         context.dataStore.edit { it[FLOATING_SWITCHER_HANDLE_ICON] = icon }
     }
 
+    /**
+     * On: while the keyboard is open the floating pills keep above the chat's input box. Off (default): like the first
+     * switcher, they only keep above the keyboard and may sit over the input box.
+     */
+    val floatingSwitcherKeepAboveInput: Flow<Boolean> = context.dataStore.data
+        .map { it[FLOATING_SWITCHER_KEEP_ABOVE_INPUT] ?: false }
+
+    fun getFloatingSwitcherKeepAboveInputSync(): Boolean = syncPrefs.getBoolean("floating_switcher_keep_above_input", false)
+
+    suspend fun saveFloatingSwitcherKeepAboveInput(keep: Boolean) {
+        syncPrefs.edit().putBoolean("floating_switcher_keep_above_input", keep).apply()
+        context.dataStore.edit { it[FLOATING_SWITCHER_KEEP_ABOVE_INPUT] = keep }
+    }
+
+    /** On: the floating pills (the switcher's and the overview's) stay where they are; dragging them moves nothing. */
+    val floatingSwitcherLocked: Flow<Boolean> = context.dataStore.data
+        .map { it[FLOATING_SWITCHER_LOCKED] ?: false }
+
+    fun getFloatingSwitcherLockedSync(): Boolean = syncPrefs.getBoolean("floating_switcher_locked", false)
+
+    suspend fun saveFloatingSwitcherLocked(locked: Boolean) {
+        syncPrefs.edit().putBoolean("floating_switcher_locked", locked).apply()
+        context.dataStore.edit { it[FLOATING_SWITCHER_LOCKED] = locked }
+    }
+
     val floatingSwitcherItems: Flow<List<String>> = context.dataStore.data
         .map {
+            // Network (the Network Interceptor's page) is off until ticked in Settings → Appearance
             val raw = it[FLOATING_SWITCHER_ITEMS] ?: "chat,ide,terminal,browser,notes,files,private"
             withNotesSwitcherItem(raw.split(",").map { s -> s.trim() }.filter { s -> s.isNotEmpty() })
         }
@@ -1122,18 +1244,19 @@ class AuthPreferences(private val context: Context) {
         return withNotesSwitcherItem(raw.split(",").map { it.trim() }.filter { it.isNotEmpty() })
     }
 
-    /** Lists saved before Notes / Files / Private Space existed get them at the end, until the user customizes the switcher items themselves. */
+    /** Lists saved before Notes / Files / Private Space existed get them at the end, until the user customizes the switcher items themselves (Network is never added: it is opt-in). */
     private fun withNotesSwitcherItem(items: List<String>): List<String> {
         val withNotes = if ("notes" in items || syncPrefs.getBoolean("floating_switcher_items_has_notes", false)) items else items + "notes"
         val withFiles = if ("files" in withNotes || syncPrefs.getBoolean("floating_switcher_items_has_files", false)) withNotes else withNotes + "files"
-        return if ("private" in withFiles || syncPrefs.getBoolean("floating_switcher_items_has_private", false)) withFiles else withFiles + "private"
+        val withPrivate = if ("private" in withFiles || syncPrefs.getBoolean("floating_switcher_items_has_private", false)) withFiles else withFiles + "private"
+        return if ("teams" in withPrivate || syncPrefs.getBoolean("floating_switcher_items_has_teams", false)) withPrivate else withPrivate + "teams"
     }
 
     suspend fun saveFloatingSwitcherItems(items: List<String>) {
         val raw = items.joinToString(",")
         syncPrefs.edit().putString("floating_switcher_items", raw)
             .putBoolean("floating_switcher_items_has_notes", true).putBoolean("floating_switcher_items_has_files", true)
-            .putBoolean("floating_switcher_items_has_private", true).apply()
+            .putBoolean("floating_switcher_items_has_private", true).putBoolean("floating_switcher_items_has_teams", true).apply()
         context.dataStore.edit { it[FLOATING_SWITCHER_ITEMS] = raw }
     }
 
@@ -1267,6 +1390,17 @@ class AuthPreferences(private val context: Context) {
     suspend fun savePageOverviewKeepScroll(keep: Boolean) {
         syncPrefs.edit().putBoolean("page_overview_keep_scroll", keep).apply()
         context.dataStore.edit { it[PAGE_OVERVIEW_KEEP_SCROLL] = keep }
+    }
+
+    /** A two-finger tap anywhere opens/closes the page overview (default on; only while the overview is in use). */
+    val pageOverviewTwoFingerTap: Flow<Boolean> = context.dataStore.data
+        .map { it[PAGE_OVERVIEW_TWO_FINGER_TAP] ?: true }
+
+    fun getPageOverviewTwoFingerTapSync(): Boolean = syncPrefs.getBoolean("page_overview_two_finger_tap", true)
+
+    suspend fun savePageOverviewTwoFingerTap(on: Boolean) {
+        syncPrefs.edit().putBoolean("page_overview_two_finger_tap", on).apply()
+        context.dataStore.edit { it[PAGE_OVERVIEW_TWO_FINGER_TAP] = on }
     }
 
     val isFloatingDiagnosticsEnabled: Flow<Boolean> = context.dataStore.data
@@ -1431,6 +1565,15 @@ class AuthPreferences(private val context: Context) {
 
     suspend fun setHasSeenGemmyIntro(seen: Boolean) {
         context.dataStore.edit { it[HAS_SEEN_GEMMY_INTRO] = seen }
+    }
+
+    /** The one-time AI security review (passed all 7 questions or explicitly accepted risk). */
+    val hasCompletedSecurityReview: Flow<Boolean> = context.dataStore.data.map {
+        it[HAS_COMPLETED_SECURITY_REVIEW] ?: false
+    }
+
+    suspend fun setHasCompletedSecurityReview(completed: Boolean) {
+        context.dataStore.edit { it[HAS_COMPLETED_SECURITY_REVIEW] = completed }
     }
 
     /** Settings → Pets as JSON (ui.components.pet.PetSettings); "" = all defaults. */

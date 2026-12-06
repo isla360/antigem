@@ -183,7 +183,7 @@ object JarvisFloating : LifecycleOwner, SavedStateRegistryOwner, OnBackPressedDi
                     JarvisController.steps,
                     JarvisPreferences.showActivity.state,
                     combine(JarvisPreferences.orbSize.state, JarvisCompanionBrain.state) { size, comp ->
-                        size to (comp.latestBubble.isNotBlank() || comp.liveCallActive || comp.pose != AvatarPose.IDLE)
+                        size to comp.latestBubble.isNotBlank()
                     }
                 ) { p, n, s, act, (size, bubble3d) ->
                     Look(p, n != null, s.isNotEmpty(), act, size, bubble3d)
@@ -360,7 +360,19 @@ object JarvisFloating : LifecycleOwner, SavedStateRegistryOwner, OnBackPressedDi
         ).apply { gravity = Gravity.TOP or Gravity.START }
         placeOrb(p)
         val frame = OrbFrame(a).apply {
-            onTap = { talk() }
+            onTap = {
+                if (JarvisPreferences.avatar3dEnabled.value) {
+                    val p = JarvisController.phase.value
+                    if (p == Phase.LISTENING || p == Phase.SPEAKING) {
+                        JarvisController.cancelCapture()
+                        JarvisController.silence()
+                    } else {
+                        openPanel()
+                    }
+                } else {
+                    talk()
+                }
+            }
             onLongPress = { openPanel() }
             onDragStart = { showTarget() }
             onDrag = { dx, dy, x, y -> moveOrb(dx, dy, x, y) }
@@ -614,10 +626,10 @@ object JarvisFloating : LifecycleOwner, SavedStateRegistryOwner, OnBackPressedDi
             if (!hidden) notice?.let { NoticeChip(it, onNoticeAction) }
             when {
                 expanded -> ActivityCard(phase, lvl, steps, line, showActivity, showTranscript, sendProgress, holding, autoNow, quiet, tasks) { talk() }
-                use3d && !hidden && (companion.latestBubble.isNotBlank() || companion.liveCallActive || companion.pose != AvatarPose.IDLE) -> {
+                use3d && !hidden && companion.latestBubble.isNotBlank() -> {
                     val s = rememberAvatarStrings()
                     val tint = poseColor(companion.pose, themeAccentColor(avTheme))
-                    val bubble = companion.latestBubble.ifBlank { poseDisplayLabel(companion.pose, s) }
+                    val bubble = companion.latestBubble
                     Row(
                         Modifier
                             .widthIn(max = 280.dp)
@@ -630,7 +642,24 @@ object JarvisFloating : LifecycleOwner, SavedStateRegistryOwner, OnBackPressedDi
                     ) {
                         Box(Modifier.size(7.dp).clip(CircleShape).background(tint))
                         Spacer(Modifier.width(7.dp))
-                        Text(bubble, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            bubble,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = s.dismiss,
+                            tint = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier
+                                .size(15.dp)
+                                .clickable { JarvisCompanionBrain.dismissBubble() }
+                        )
                     }
                 }
                 pill -> StatusPill(phase, steps)

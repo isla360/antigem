@@ -150,6 +150,7 @@ fun BrowserScreen(
     var showTabOverview by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showClearDataConfirm by remember { mutableStateOf(false) }
+    var showCdpEndpoint by remember { mutableStateOf(false) }
     var isControlsVisible by remember { mutableStateOf(true) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     var footerHeightPx by remember { mutableFloatStateOf(0f) }
@@ -652,6 +653,7 @@ fun BrowserScreen(
                 .imePadding()
         ) {
             // Persistent WebViews in fixed full-screen overlay architecture
+            val coveredForTalkBack = ai.antigem.ui.components.LocalCoveredForTalkBack.current
             tabs.forEach { tab ->
                 key(tab.id) {
                     val isActive = tab.id == activeTabId
@@ -699,9 +701,10 @@ fun BrowserScreen(
                                     container.addView(wv)
                                 }
                                 tab.webView = wv
-                                // the page inside a WebView isn't in Compose's tree: hide a background tab's from TalkBack here
+                                // the page inside a WebView isn't in Compose's tree: hide a background tab's (or one under
+                                // the page overview) from TalkBack here
                                 container.importantForAccessibility =
-                                    if (tabOnScreen && !isAddressFocused) android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                                    if (tabOnScreen && !isAddressFocused && !coveredForTalkBack) android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                                     else android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                                 wv.setBackgroundColor(android.graphics.Color.WHITE)
                                 @Suppress("DEPRECATION")
@@ -733,6 +736,7 @@ fun BrowserScreen(
                         if (tab.blocksUserInput) {
                             BrowserAiLockOverlay(
                                 busy = tab.aiBusy,
+                                onScreen = isActive && isVisible,
                                 onUnlock = { tab.userUnlocked = true }
                             )
                         }
@@ -852,8 +856,13 @@ fun BrowserScreen(
                 android.widget.Toast.makeText(context, L.browser.screen.tabCacheCleared, android.widget.Toast.LENGTH_SHORT).show()
             },
             onClearBrowsingData = { showClearDataConfirm = true },
+            onAutomationEndpoint = { showCdpEndpoint = true },
             onCloseBrowser = { onClose() }
         )
+    }
+
+    if (showCdpEndpoint) {
+        ai.antigem.ui.browser.mcp.CdpEndpointSheet(onDismiss = { showCdpEndpoint = false })
     }
 
     if (showClearDataConfirm) {
@@ -959,6 +968,7 @@ private fun BrowserMenuSheet(
     onToggleDevTools: () -> Unit,
     onClearTabCache: () -> Unit,
     onClearBrowsingData: () -> Unit,
+    onAutomationEndpoint: () -> Unit,
     onCloseBrowser: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1107,6 +1117,18 @@ private fun BrowserMenuSheet(
                             color = dividerColor
                         )
                     }
+                    val endpoint by ai.antigem.ui.browser.mcp.CdpEndpoint.state.collectAsState()
+                    BrowserMenuRow(
+                        icon = Icons.Rounded.Hub,
+                        title = L.browser.cdp.menuTitle,
+                        subtitle = if (endpoint.enabled) L.browser.cdp.menuOn else L.browser.cdp.menuOff,
+                        onClick = { closeThen(onAutomationEndpoint) }
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 60.dp),
+                        thickness = 0.5.dp,
+                        color = dividerColor
+                    )
                     BrowserMenuRow(
                         icon = Icons.Rounded.CleaningServices,
                         title = L.browser.screen.clearTabCache,
@@ -2373,12 +2395,16 @@ fun BrowserDiagnosticOverlay(
  * it offers a temporary unlock.
  */
 @Composable
-private fun BrowserAiLockOverlay(busy: Boolean, onUnlock: () -> Unit) {
+private fun BrowserAiLockOverlay(busy: Boolean, onScreen: Boolean, onUnlock: () -> Unit) {
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        keyboardController?.hide()
-        focusManager.clearFocus(force = true)
+    // Only while this tab is on screen: the browser stays composed behind chat/Jarvis, and hide()/clearFocus act on
+    // the whole app, so a plugin starting in the background would close the keyboard the user is typing with
+    androidx.compose.runtime.LaunchedEffect(onScreen) {
+        if (onScreen) {
+            keyboardController?.hide()
+            focusManager.clearFocus(force = true)
+        }
     }
     Box(
         modifier = Modifier

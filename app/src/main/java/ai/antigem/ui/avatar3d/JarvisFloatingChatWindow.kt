@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -265,6 +266,12 @@ fun JarvisFloatingChatWindow(
                 }
 
                 Spacer(Modifier.width(4.dp))
+                SmallIconBtn(
+                    icon = Icons.Outlined.DeleteSweep,
+                    desc = s.clearChat,
+                    tint = Color.White.copy(alpha = 0.78f),
+                    onClick = { JarvisCompanionBrain.clearMessages() }
+                )
                 SmallIconBtn(
                     icon = if (isExpandedPreset) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
                     desc = if (isExpandedPreset) s.restoreSize else s.expandSize,

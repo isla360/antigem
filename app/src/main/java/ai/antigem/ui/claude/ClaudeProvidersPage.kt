@@ -103,6 +103,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import ai.antigem.ui.settings.SettingsSection
+import ai.antigem.ui.settings.search.searchableSetting
 
 private const val OPENROUTER_BASE_URL = "https://openrouter.ai/api"
 
@@ -207,7 +209,12 @@ fun ProvidersPage(deps: ClaudeSettingsDeps) {
     }
 
     // quick start
-    Text(L.claude.providers.addAProvider, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+    Text(
+        L.claude.providers.addAProvider, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp,
+        modifier = Modifier.searchableSetting(
+            SettingsSection.CLAUDE_PAGE, L.claude.providers.addAProvider, keywords = "openrouter kimi deepseek api endpoint", page = "PROVIDERS"
+        )
+    )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         PRESETS.filter { it.label != "OpenRouter" || providers.none { p -> p.openrouter } }.forEach { preset ->
             OutlinedButton(onClick = { editing = preset.provider }) { Text("+ ${preset.label}") }
@@ -272,8 +279,8 @@ fun ProvidersPage(deps: ClaudeSettingsDeps) {
                         restarting = false
                         savedProvider = null
                         val msg = err?.let { L.claude.providers.couldNotRestartValue(it) } ?: buildString {
-                            append(if (restarted == 0) L.claude.providers.noRunningChatNeededARestart else L.claude.providers.restartedRestartedChatValue(restarted, if (restarted == 1) "" else "s"))
-                            if (busy > 0) append(L.claude.providers.busyStillReplyingRestartValueWhen(busy, if (busy == 1) "it" else "them"))
+                            append(if (restarted == 0) L.claude.providers.noRunningChatNeededARestart else L.claude.providers.restartedChats(restarted))
+                            if (busy > 0) append(L.claude.providers.stillReplyingRestartWhenDone(busy))
                         }
                         Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                     }
@@ -407,7 +414,7 @@ private fun parsePairs(text: String, separator: Char, what: String): Pair<Map<St
     val out = linkedMapOf<String, String>()
     text.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach { line ->
         val i = line.indexOf(separator)
-        if (i <= 0) return emptyMap<String, String>() to L.claude.providers.whatLineMustLookLikeName(what, line, separator, if (separator == ':') " value" else "value")
+        if (i <= 0) return emptyMap<String, String>() to L.claude.providers.lineMustLookLike(what, line, if (separator == ':') L.claude.providers.nameColonValue else L.claude.providers.nameSeparatorValue(separator))
         out[line.substring(0, i).trim()] = line.substring(i + 1).trim()
     }
     return out to null
@@ -1032,7 +1039,7 @@ private fun RawResponseDialog(raw: ClaudeFetchRaw, onDismiss: () -> Unit) {
                 Text(L.claude.providers.httpStatusEntriesListedKeptKept(raw.status, raw.entries, raw.kept), fontSize = 11.sp, color = muted)
                 if (raw.pages > 0) {
                     Text(
-                        L.claude.providers.pagesPageValueReadPaginationValue2(raw.pages, if (raw.pages == 1) "" else "s", raw.pagination.ifBlank { "none" }),
+                        L.claude.providers.pagesReadPagination(raw.pages, raw.pagination.ifBlank { "none" }),
                         fontSize = 11.sp, color = muted
                     )
                 }
@@ -1144,7 +1151,7 @@ private fun ModelsMappingDialog(
                 }
                 Text(
                     when (m.pagination) {
-                        "" -> L.claude.providers.detectedFromTheFirstAnswerHas((raw?.takeIf { it.pages > 0 }?.let { " Last fetch: ${it.pages} page(s), ${it.pagination.ifBlank { "none" }}." } ?: ""))
+                        "" -> L.claude.providers.detectedFromTheFirstAnswerHas((raw?.takeIf { it.pages > 0 }?.let { L.claude.providers.lastFetchPages(it.pages, it.pagination.ifBlank { "none" }) } ?: ""))
                         "none" -> L.claude.providers.onlyTheFirstPageIsRead
                         "cursor" -> L.claude.providers.whileTheFlagIsTrueThe
                         "token" -> L.claude.providers.theNextRequestSendsTheToken

@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Hub
@@ -63,11 +64,14 @@ import ai.antigem.ui.claude.ClaudeCard
 import ai.antigem.ui.components.CodexAccent
 import kotlinx.coroutines.launch
 import ai.antigem.i18n.L
+import ai.antigem.ui.settings.SettingsSection
+import ai.antigem.ui.settings.search.searchableSetting
 
 /** The pages of Settings → Codex (each opens from the Codex row list). */
 enum class CodexSettingsPage(private val titleText: () -> String, private val subtitleText: () -> String) {
     ACCOUNT({ L.common.accountCli }, { L.codex.settings.signInWithChatgptInstallUpdate }),
     USAGE({ L.codex.settings.usageLimits }, { L.codex.settings.howMuchOfYourPlansLimits }),
+    PROVIDERS({ L.codex.providers.customProviders }, { L.codex.providers.customProvidersSubtitle }),
     PERMISSIONS({ L.common.permissions }, { L.codex.settings.whatCodexAsksBeforeActingIn }),
     MCP({ L.common.mcpServers }, { L.codex.settings.toolsCodexCanCallPresetsAnd }),
     PLUGINS({ L.common.plugins }, { L.codex.settings.installPluginsFromCodexCatalogOr }),
@@ -84,6 +88,7 @@ fun CodexSettingsGroup(backend: CodexChatBackend, cardBg: Color, onOpen: (CodexS
     val account by backend.account.collectAsState()
     val limits by backend.rateLimits.collectAsState()
     val mode by backend.prefs.permissionMode.collectAsState()
+    val providers by backend.providers.collectAsState()
     var mcp by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(Unit) {
         backend.refreshStatus()
@@ -99,7 +104,8 @@ fun CodexSettingsGroup(backend: CodexChatBackend, cardBg: Color, onOpen: (CodexS
                 row(CodexSettingsPage.ACCOUNT, Icons.Outlined.AccountCircle,
                     if (account != null) account?.plan?.replaceFirstChar { it.uppercase() }?.let { "$it plan" } ?: L.common.signedIn else state.label,
                     if (ready) CodexAccent else MaterialTheme.colorScheme.error),
-                row(CodexSettingsPage.USAGE, Icons.Outlined.DataUsage, limits?.primary?.let { "${it.usedPercent.toInt()}% used" })
+                row(CodexSettingsPage.USAGE, Icons.Outlined.DataUsage, limits?.primary?.let { "${it.usedPercent.toInt()}% used" }),
+                row(CodexSettingsPage.PROVIDERS, Icons.Outlined.Cloud, providers.size.takeIf { it > 0 }?.let { L.codex.providers.countProviders(it) })
             ),
             listOf(
                 row(CodexSettingsPage.PERMISSIONS, Icons.Outlined.Tune, codexModeLabel(mode)),
@@ -125,6 +131,10 @@ fun CodexSettingsScreen(
     }
     if (page == CodexSettingsPage.PLUGINS) {
         CodexPluginsPage(backend)
+        return
+    }
+    if (page == CodexSettingsPage.PROVIDERS) {
+        CodexProvidersPage(backend)
         return
     }
     if (page == CodexSettingsPage.SKILLS) {
@@ -168,7 +178,10 @@ fun CodexSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // ---- CLI (install, update, restart)
-        if (page == CodexSettingsPage.ACCOUNT) ClaudeCard {
+        if (page == CodexSettingsPage.ACCOUNT) ClaudeCard(Modifier.searchableSetting(
+            SettingsSection.CODEX_PAGE, L.codex.settings.codexCli, hint = L.codex.settings.restartingEndsRepliesThatAreRunning,
+            keywords = "install update restart version", page = "ACCOUNT"
+        )) {
             Text(L.codex.settings.codexCli, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Text(
                 listOfNotNull(status?.version?.let { L.codex.settings.codexValue(it) }, if (status?.running == true) "running" else if (status?.installed == true) L.codex.settings.startsWhenNeeded else null)
@@ -361,7 +374,10 @@ fun CodexSettingsScreen(
         }
 
         // ---- approvals for new chats
-        if (page == CodexSettingsPage.PERMISSIONS) ClaudeCard {
+        if (page == CodexSettingsPage.PERMISSIONS) ClaudeCard(Modifier.searchableSetting(
+            SettingsSection.CODEX_PAGE, L.common.approvals, hint = L.codex.settings.whatCodexAsksBeforeActingEach,
+            keywords = "permission mode sandbox ask auto", page = "PERMISSIONS"
+        )) {
             Text(L.common.approvals, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Text(L.codex.settings.whatCodexAsksBeforeActingEach,
                 fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))

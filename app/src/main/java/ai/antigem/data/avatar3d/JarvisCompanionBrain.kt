@@ -14,6 +14,7 @@ import ai.antigem.data.voice.AgyVoiceCall
 import ai.antigem.domain.model.AgentKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -83,6 +84,11 @@ object JarvisCompanionBrain {
     val liveCallOwnedByJarvis = MutableStateFlow(false)
 
     private val tickerLevel = MutableStateFlow(0f to 0f)
+    private val dismissedBubbleKey = MutableStateFlow("")
+    private val bubbleExpiryTick = MutableStateFlow(0L)
+    private var trackedBubbleText = ""
+    private var idleBubbleAt = 0L
+    private var bubbleExpiryJob: Job? = null
     private val hub by lazy { AgyHubClient() }
 
     fun attach(@Suppress("UNUSED_PARAMETER") application: Application) {
@@ -140,7 +146,7 @@ object JarvisCompanionBrain {
                 EnvSnap(callState, levels.first, levels.second, tasks, log)
             }
 
-            combine(controllerFlow, callAndLevelsFlow) { ctrl, env ->
+            combine(controllerFlow, callAndLevelsFlow, dismissedBubbleKey, bubbleExpiryTick) { ctrl, env, dismissed, _ ->
                 val callSt = env.callState
                 if (callSt.phase == AgyVoiceCall.Phase.IDLE && liveCallOwnedByJarvis.value) {
                     liveCallOwnedByJarvis.value = false
@@ -208,6 +214,40 @@ object JarvisCompanionBrain {
                     }
                 }
 
+                val rawBubble = bubbleText.trim().take(160)
+                val stablePose = (pose == AvatarPose.IDLE || pose == AvatarPose.ALERT_DONE) && !callSt.active
+                val now = System.currentTimeMillis()
+                val finalBubble = when {
+                    rawBubble.isBlank() -> {
+                        trackedBubbleText = ""
+                        idleBubbleAt = 0L
+                        bubbleExpiryJob?.cancel()
+                        ""
+                    }
+                    rawBubble == dismissed -> {
+                        bubbleExpiryJob?.cancel()
+                        ""
+                    }
+                    !stablePose -> {
+                        trackedBubbleText = rawBubble
+                        idleBubbleAt = 0L
+                        bubbleExpiryJob?.cancel()
+                        rawBubble
+                    }
+                    else -> {
+                        if (trackedBubbleText != rawBubble || idleBubbleAt == 0L) {
+                            trackedBubbleText = rawBubble
+                            idleBubbleAt = now
+                            bubbleExpiryJob?.cancel()
+                            bubbleExpiryJob = scope.launch {
+                                delay(6_050L)
+                                bubbleExpiryTick.value += 1L
+                            }
+                        }
+                        if (now - idleBubbleAt >= 6_000L) "" else rawBubble
+                    }
+                }
+
                 val statusLabel = when {
                     callSt.active && callSt.phase != AgyVoiceCall.Phase.LIVE -> callSt.statusText
                     stepText.isNotBlank() -> stepText
@@ -222,7 +262,7 @@ object JarvisCompanionBrain {
                     liveCallActive = callSt.active,
                     liveCallPhase = callSt.phase,
                     liveCallMuted = callSt.muted,
-                    latestBubble = bubbleText.take(160),
+                    latestBubble = finalBubble,
                     bubbleIsUser = bubbleIsUser,
                     statusLabel = statusLabel.take(90),
                     activeTasks = activeCount,
@@ -310,7 +350,36 @@ object JarvisCompanionBrain {
         return id to modelNum
     }
 
+    fun dismissBubble() {
+        val current = _state.value.latestBubble
+        if (current.isNotBlank()) {
+            dismissedBubbleKey.value = current
+        }
+        bubbleExpiryJob?.cancel()
+        bubbleExpiryTick.value += 1L
+    }
+
+    fun clearMessages() {
+        dismissedBubbleKey.value = _state.value.latestBubble.ifBlank { "__cleared__" }
+        trackedBubbleText = ""
+        idleBubbleAt = 0L
+        donePulseUntil = 0L
+        bubbleExpiryJob?.cancel()
+        JarvisController.clearLog()
+        bubbleExpiryTick.value += 1L
+    }
+
     fun submitMessage(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.equals("/clear", ignoreCase = true) ||
+            trimmed.equals("/cls", ignoreCase = true) ||
+            trimmed == "/مسح"
+        ) {
+            clearMessages()
+            return
+        }
+        dismissedBubbleKey.value = ""
+        idleBubbleAt = 0L
         JarvisController.submitText(text)
     }
 

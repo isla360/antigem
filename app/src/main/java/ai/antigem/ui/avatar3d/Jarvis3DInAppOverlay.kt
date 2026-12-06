@@ -28,7 +28,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,6 +58,7 @@ import ai.antigem.data.avatar3d.JarvisCompanionBrain
 import ai.antigem.data.avatar3d.JarvisCompanionBrain.AvatarPose
 import ai.antigem.data.avatar3d.JarvisCompanionBrain.WindowMode
 import ai.antigem.data.jarvis.JarvisController
+import ai.antigem.data.jarvis.JarvisController.Phase
 import ai.antigem.data.jarvis.JarvisPreferences
 import ai.antigem.ui.jarvis.JarvisQuickSettings
 import kotlin.math.roundToInt
@@ -74,6 +78,7 @@ fun Jarvis3DInAppOverlay(
     val s = rememberAvatarStrings()
 
     val companion by JarvisCompanionBrain.state.collectAsState()
+    val phase by JarvisController.phase.collectAsState()
     val windowMode by JarvisCompanionBrain.windowMode.collectAsState()
     val panelOpen by JarvisController.panelOpen.collectAsState()
     val quickOpen by JarvisController.quickSettingsOpen.collectAsState()
@@ -186,9 +191,7 @@ fun Jarvis3DInAppOverlay(
             val onLeftSide = (posX + avatarPx * 0.5f) < (screenW * 0.5f)
 
             // Floating mini utterance / status bubble beside or above the avatar
-            val bubbleText = companion.latestBubble.ifBlank {
-                if (companion.pose != AvatarPose.IDLE) poseDisplayLabel(companion.pose, s) else ""
-            }
+            val bubbleText = companion.latestBubble
             val bubbleMaxW = with(density) { 210.dp.toPx() }
             val bubbleX = if (onLeftSide) {
                 (posX + avatarPx + marginPx).coerceAtMost((screenW - bubbleMaxW - marginPx).coerceAtLeast(0f))
@@ -228,9 +231,9 @@ fun Jarvis3DInAppOverlay(
                 }
             }
 
-            // 2. Floating Mini Utterance / Work Bubble ("كل عبارة صورة صغيرة عائمة")
+            // 2. Floating Mini Utterance / Work Bubble
             AnimatedVisibility(
-                visible = bubbleText.isNotBlank() || companion.liveCallActive,
+                visible = bubbleText.isNotBlank(),
                 enter = fadeIn() + scaleIn(initialScale = 0.88f),
                 exit = fadeOut() + scaleOut(targetScale = 0.9f),
                 modifier = Modifier.offset { IntOffset(bubbleX.roundToInt(), bubbleY.roundToInt()) }
@@ -253,7 +256,18 @@ fun Jarvis3DInAppOverlay(
                             color = stateTint,
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = s.dismiss,
+                            tint = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clickable { JarvisCompanionBrain.dismissBubble() }
                         )
                     }
                     if (bubbleText.isNotBlank()) {
@@ -313,7 +327,15 @@ fun Jarvis3DInAppOverlay(
                         }
                         .pointerInput(Unit) {
                             detectTapGestures(
-                                onTap = { onTalk() },
+                                onTap = {
+                                    val currentPhase = JarvisController.phase.value
+                                    if (currentPhase == Phase.LISTENING || currentPhase == Phase.SPEAKING) {
+                                        JarvisController.cancelCapture()
+                                        JarvisController.silence()
+                                    } else {
+                                        JarvisCompanionBrain.windowMode.value = WindowMode.CHAT_WINDOW
+                                    }
+                                },
                                 onLongPress = { JarvisCompanionBrain.windowMode.value = WindowMode.CHAT_WINDOW }
                             )
                         }
@@ -352,7 +374,7 @@ fun Jarvis3DInAppOverlay(
                 }
 
                 Spacer(Modifier.height(4.dp))
-                // Mini quick controls under avatar: Chat Window & Live Call
+                // Mini quick controls under avatar: Chat Window, Mic & Live Call
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
@@ -369,6 +391,15 @@ fun Jarvis3DInAppOverlay(
                         modifier = Modifier
                             .size(16.dp)
                             .clickable { JarvisCompanionBrain.windowMode.value = WindowMode.CHAT_WINDOW }
+                    )
+                    val listening = phase == Phase.LISTENING
+                    Icon(
+                        if (listening) Icons.Filled.Stop else Icons.Filled.Mic,
+                        contentDescription = if (listening) s.stop else s.poseListening,
+                        tint = if (listening) Color(0xFFEF4444) else accent,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clickable { onTalk() }
                     )
                     val callTint = if (companion.liveCallActive) Color(0xFFEF4444) else Color(0xFF22C55E)
                     Icon(

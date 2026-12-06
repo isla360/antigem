@@ -1,6 +1,10 @@
 package ai.antigem.ui.components
 
 import ai.antigem.data.clipboard.SafeClipboard
+import ai.antigem.ui.components.feedselect.FeedBlock
+import ai.antigem.ui.components.feedselect.LocalFeedItem
+import ai.antigem.ui.components.feedselect.isInFeedSelection
+import ai.antigem.ui.components.feedselect.rememberFeedText
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
@@ -26,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -97,6 +102,7 @@ import kotlinx.serialization.json.intOrNull
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
@@ -199,6 +205,54 @@ sealed class MarkdownBlock {
     object HorizontalRule : MarkdownBlock()
 }
 
+/**
+ * Plain text blocks, whose text may join the selection container around a reply. Every other block (tool cards, media,
+ * diagrams, web views) keeps its own gestures and is drawn outside it: a dialog such a block opens would otherwise join
+ * the container in the main window, and a double-tap on the dialog's text crashed ("layouts are not part of the same
+ * hierarchy"). Code and details blocks have selection containers of their own.
+ */
+val MarkdownBlock.isSelectableText: Boolean
+    get() = when (this) {
+        is MarkdownBlock.Paragraph, is MarkdownBlock.Header, is MarkdownBlock.Bullet,
+        is MarkdownBlock.Numbered, is MarkdownBlock.Task, is MarkdownBlock.Blockquote,
+        is MarkdownBlock.Alert, is MarkdownBlock.Table -> true
+        else -> false
+    }
+
+/** Blocks whose text flows together in the chat's text selection (tool cards are islands of their own, see feedselect). */
+val MarkdownBlock.isFeedText: Boolean
+    get() = isSelectableText || this is MarkdownBlock.Code || this is MarkdownBlock.Details
+
+/**
+ * A text block's text as the chat shows it (for copying a selection over a block that was never on screen); [format]
+ * turns Markdown inline text into the shown text. Null for blocks that take no part in the selection.
+ */
+fun MarkdownBlock.feedPlainText(format: (String) -> String): String? = when (this) {
+    is MarkdownBlock.Paragraph -> format(text)
+    is MarkdownBlock.Header -> format(text)
+    is MarkdownBlock.Blockquote -> format(text)
+    is MarkdownBlock.Task -> format(text)
+    is MarkdownBlock.Bullet -> (if (indent == 0) "• " else "◦ ") + format(text)
+    is MarkdownBlock.Numbered -> "$number " + format(text)
+    is MarkdownBlock.Alert -> {
+        val shownTitle = title ?: when (type) {
+            AlertType.NOTE -> L.components.markdown.note
+            AlertType.TIP -> L.components.markdown.tip
+            AlertType.IMPORTANT -> L.components.markdown.important
+            AlertType.WARNING -> L.components.markdown.warning
+            AlertType.CAUTION -> L.components.markdown.caution
+        }
+        if (text.isBlank()) shownTitle else shownTitle + "\n" + format(text)
+    }
+    is MarkdownBlock.Code -> code
+    is MarkdownBlock.Table -> buildString {
+        append(headers.joinToString("\t") { format(it) })
+        rows.forEach { row -> append('\n').append(row.joinToString("\t") { format(it) }) }
+    }
+    is MarkdownBlock.Details -> format(summary) + "\n" + body
+    else -> null
+}
+
 @Composable
 fun MarkdownBlockView(
     block: MarkdownBlock,
@@ -286,6 +340,7 @@ fun MarkdownBlockView(
             }
             FormattedInlineText(
                 text = block.text,
+                feedPart = 0L,
                 style = TextStyle(
                     fontSize = fontSize,
                     fontWeight = FontWeight.Bold,
@@ -307,6 +362,7 @@ fun MarkdownBlockView(
                         .padding(start = (block.indent * 14).dp),
                     verticalAlignment = Alignment.Top
                 ) {
+                    val bulletFeed = rememberFeedText(0L, join = "")
                     Text(
                         text = if (block.indent == 0) "• " else "◦ ",
                         fontWeight = FontWeight.Bold,
@@ -320,12 +376,15 @@ fun MarkdownBlockView(
                                 trim = LineHeightStyle.Trim.None
                             )
                         ),
+                        onTextLayout = { bulletFeed?.onTextLayout?.invoke(it) },
                         // the marker is no stop of its own for TalkBack ("bullet"); the item's text is
-                        modifier = Modifier.clearAndSetSemantics { }
+                        modifier = Modifier.clearAndSetSemantics { }.then(bulletFeed?.modifier ?: Modifier)
                     )
                     FormattedInlineText(
                         text = block.text,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        feedPart = 1L,
+                        feedJoin = ""
                     )
                 }
             }
@@ -335,32 +394,42 @@ fun MarkdownBlockView(
             CompositionLocalProvider(
                 LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LocalLayoutDirection.current
             ) {
-                Row(
-                    modifier = modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 2.dp, horizontal = 2.dp)
-                        // one TalkBack stop: the number with the item's text
-                        .semantics(mergeDescendants = true) {},
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Text(
-                        text = "${block.number} ",
-                        fontWeight = FontWeight.Bold,
-                        color = ClaudeTerracotta,
-                        fontSize = 13.5.sp,
-                        lineHeight = 21.sp,
-                        style = TextStyle(
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            lineHeightStyle = LineHeightStyle(
-                                alignment = LineHeightStyle.Alignment.Center,
-                                trim = LineHeightStyle.Trim.None
-                            )
+                if (rememberTalkBackOn()) {
+                    // TalkBack: one Text, so one stop ("1. First item") that keeps the text's links and reading by line.
+                    NumberedItemOneText(block, modifier)
+                } else {
+                    Row(
+                        modifier = modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp, horizontal = 2.dp)
+                            // other accessibility services (Switch / Voice Access): the number with the item's text as one item
+                            .semantics(mergeDescendants = true) {},
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        val numFeed = rememberFeedText(0L, join = "")
+                        Text(
+                            text = "${block.number} ",
+                            fontWeight = FontWeight.Bold,
+                            color = ClaudeTerracotta,
+                            fontSize = 13.5.sp,
+                            lineHeight = 21.sp,
+                            style = TextStyle(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                lineHeightStyle = LineHeightStyle(
+                                    alignment = LineHeightStyle.Alignment.Center,
+                                    trim = LineHeightStyle.Trim.None
+                                )
+                            ),
+                            onTextLayout = { numFeed?.onTextLayout?.invoke(it) },
+                            modifier = numFeed?.modifier ?: Modifier
                         )
-                    )
-                    FormattedInlineText(
-                        text = block.text,
-                        modifier = Modifier.weight(1f)
-                    )
+                        FormattedInlineText(
+                            text = block.text,
+                            modifier = Modifier.weight(1f),
+                            feedPart = 1L,
+                            feedJoin = ""
+                        )
+                    }
                 }
             }
         }
@@ -372,23 +441,29 @@ fun MarkdownBlockView(
                 Row(
                     modifier = modifier
                         .fillMaxWidth()
-                        .padding(vertical = 2.dp, horizontal = 2.dp)
-                        // one TalkBack stop: done / not done with the item's text
-                        .semantics(mergeDescendants = true) {},
+                        .padding(vertical = 2.dp, horizontal = 2.dp),
                     verticalAlignment = Alignment.Top
                 ) {
                     Icon(
                         imageVector = if (block.isChecked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-                        contentDescription = if (block.isChecked) L.components.markdown.completed else L.components.markdown.incomplete,
+                        contentDescription = null,
                         tint = if (block.isChecked) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                        // the box is no stop of its own for TalkBack: the item's text says done / not done
                         modifier = Modifier
                             .padding(top = 1.5.dp, end = 6.dp)
                             .size(17.dp)
+                            .clearAndSetSemantics { }
                     )
+                    // one TalkBack stop: the item's text, then "Completed" / "Incomplete"
                     FormattedInlineText(
                         text = block.text,
                         isStrikethrough = block.isChecked,
-                        modifier = Modifier.weight(1f)
+                        feedPart = 0L,
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics {
+                                stateDescription = if (block.isChecked) L.components.markdown.completed else L.components.markdown.incomplete
+                            }
                     )
                 }
             }
@@ -422,7 +497,8 @@ fun MarkdownBlockView(
                         Spacer(modifier = Modifier.width(10.dp))
                         FormattedInlineText(
                             text = block.text,
-                            modifier = Modifier.weight(1f).padding(vertical = 7.dp, horizontal = 4.dp)
+                            modifier = Modifier.weight(1f).padding(vertical = 7.dp, horizontal = 4.dp),
+                            feedPart = 0L
                         )
                     }
                 }
@@ -438,10 +514,78 @@ fun MarkdownBlockView(
         is MarkdownBlock.Paragraph -> {
             FormattedInlineText(
                 text = block.text,
-                modifier = modifier.fillMaxWidth().padding(vertical = 3.dp)
+                modifier = modifier.fillMaxWidth().padding(vertical = 3.dp),
+                feedPart = 0L
             )
         }
     }
+}
+
+/**
+ * A numbered list item while TalkBack is on: the number and the item's text in ONE Text, so TalkBack has one stop that
+ * keeps the text's links, selection and reading by line. Looks like the two-part Row (the number in its own column,
+ * wrapped lines and lines after a <br> starting under the text), except that the number goes with the text's direction
+ * (an Arabic item in an English app has its number on the right).
+ */
+@Composable
+private fun NumberedItemOneText(block: MarkdownBlock.Numbered, modifier: Modifier) {
+    val isDark = isAppInDarkTheme()
+    val density = LocalDensity.current
+    val fileLinkHandler = LocalFileLinkHandler.current
+    val body = remember(block.text, isDark, density, fileLinkHandler) {
+        MarkdownTextCache.getOrCompute(block.text, false, isDark, density, fileLinkHandler)
+    }
+    // FormattedInlineText's default style; the number as in the Row: bold terracotta 13.5sp
+    val style = TextStyle(
+        fontSize = 14.sp,
+        lineHeight = 21.sp,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.None
+        ),
+        color = MaterialTheme.colorScheme.onSurface
+    )
+    val prefix = "${block.number} "
+    val textMeasurer = rememberTextMeasurer()
+    // the number's width: the text's wrapped lines start there
+    val indent = remember(prefix, density, textMeasurer) {
+        val width = textMeasurer.measure(
+            AnnotatedString(prefix),
+            style = style.merge(TextStyle(fontWeight = FontWeight.Bold, fontSize = 13.5.sp))
+        ).size.width
+        with(density) { width.toSp() }
+    }
+    val text = remember(body.annotatedString, prefix, indent) {
+        val all = body.annotatedString
+        // a <br> starts a new paragraph, whose first line would start under the number: the text after the first one
+        // is its own paragraph indented throughout (the first line break becomes that paragraph boundary)
+        val br = all.text.indexOf('\n')
+        buildAnnotatedString {
+            withStyle(ParagraphStyle(textIndent = TextIndent(firstLine = 0.sp, restLine = indent))) {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = ClaudeTerracotta, fontSize = 13.5.sp)) {
+                    append(prefix)
+                }
+                append(if (br < 0) all else all.subSequence(0, br))
+            }
+            if (br >= 0 && br + 1 < all.length) {
+                withStyle(ParagraphStyle(textIndent = TextIndent(firstLine = indent, restLine = indent))) {
+                    append(all.subSequence(br + 1, all.length))
+                }
+            }
+        }
+    }
+    val feedText = rememberFeedText(1L)
+    Text(
+        text = text,
+        inlineContent = body.inlineContent,
+        style = style,
+        onTextLayout = { feedText?.onTextLayout?.invoke(it) },
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp, horizontal = 2.dp)
+            .then(feedText?.modifier ?: Modifier)
+    )
 }
 
 private data class AlertStyle(
@@ -536,23 +680,25 @@ fun MarkdownAlertView(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
+                        val titleFeed = rememberFeedText(0L)
                         Text(
                             text = displayTitle,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
                             color = style.accentColor,
                             letterSpacing = 0.3.sp,
-                            modifier = Modifier.semantics { heading() }
+                            onTextLayout = { titleFeed?.onTextLayout?.invoke(it) },
+                            modifier = Modifier.semantics { heading() }.then(titleFeed?.modifier ?: Modifier)
                         )
                     }
 
                     if (alert.text.isNotBlank()) {
                         FormattedInlineText(
                             text = alert.text,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
+                            feedPart = 1L
                         )
                     }
-                }
             }
         }
     }
@@ -587,16 +733,31 @@ fun MarkdownContent(
         }
     }
 
+    val inFeed = isInFeedSelection()
     Column(modifier = modifier.fillMaxWidth()) {
-        blocks.forEach { block ->
-            MarkdownBlockView(
-                block = block,
-                onApproveTool = onApproveTool,
-                onRejectTool = onRejectTool,
-                onTerminateTool = onTerminateTool,
-                onSubmitChoices = onSubmitChoices,
-                onSkipChoices = onSkipChoices
-            )
+        blocks.forEachIndexed { index, block ->
+            val blockView: @Composable () -> Unit = {
+                MarkdownBlockView(
+                    block = block,
+                    onApproveTool = onApproveTool,
+                    onRejectTool = onRejectTool,
+                    onTerminateTool = onTerminateTool,
+                    onSubmitChoices = onSubmitChoices,
+                    onSkipChoices = onSkipChoices
+                )
+            }
+            if (inFeed) {
+                // the chat's text selection: text, code and details blocks flow together; a tool card is an island of
+                // its own; thinking, media and the rest take no part
+                when {
+                    block.isFeedText -> FeedBlock(index) { blockView() }
+                    block is MarkdownBlock.AgentTool -> FeedBlock(index, island = true) { blockView() }
+                    else -> CompositionLocalProvider(LocalFeedItem provides null) { blockView() }
+                }
+            } else {
+                // only text blocks join a selection container around this content (see isSelectableText)
+                if (block.isSelectableText) blockView() else DisableSelection { blockView() }
+            }
         }
     }
 }
@@ -1412,7 +1573,8 @@ fun MarkdownDetailsView(
                     Spacer(modifier = Modifier.width(8.dp))
                     FormattedInlineText(
                         text = details.summary,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        feedPart = 0L
                     )
                 }
             }
@@ -1432,9 +1594,13 @@ fun MarkdownDetailsView(
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
-                    // Own container, rebuilt on toggle so a selection can't outlive the expand/collapse
-                    key(isExpanded) {
-                        SelectionContainer { MarkdownContent(content = details.body) }
+                    if (isInFeedSelection()) {
+                        FeedBlock(1) { MarkdownContent(content = details.body) }
+                    } else {
+                        // Own container, rebuilt on toggle so a selection can't outlive the expand/collapse
+                        key(isExpanded) {
+                            SelectionContainer { MarkdownContent(content = details.body) }
+                        }
                     }
                 }
             }
@@ -2241,15 +2407,17 @@ fun MarkdownTableView(
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                                 contentAlignment = Alignment.TopStart
                             ) {
+                                val headerFeed = rememberFeedText(colIdx.toLong(), join = if (colIdx > 0) "\t" else "\n")
                                 Text(
                                     text = headerResult.annotatedString,
                                     inlineContent = headerResult.inlineContent,
+                                    onTextLayout = { headerFeed?.onTextLayout?.invoke(it) },
                                     modifier = Modifier.fillMaxWidth().then(
                                         if (talkBackOn) Modifier.semantics {
                                             heading()
                                             collectionItemInfo = CollectionItemInfo(rowIndex = 0, rowSpan = 1, columnIndex = colIdx, columnSpan = 1)
                                         } else Modifier
-                                    ),
+                                    ).then(headerFeed?.modifier ?: Modifier),
                                     style = TextStyle(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.sp,
@@ -2301,14 +2469,17 @@ fun MarkdownTableView(
                                         .padding(horizontal = 12.dp, vertical = 7.dp),
                                     contentAlignment = Alignment.TopStart
                                 ) {
+                                    val cellPart = (rowIdx + 1).toLong() * (numCols.coerceAtLeast(1).toLong() + 1L) + colIdx.toLong()
+                                    val cellFeed = rememberFeedText(cellPart, join = if (colIdx > 0) "\t" else "\n")
                                     Text(
                                         text = cellResult.annotatedString,
                                         inlineContent = cellResult.inlineContent,
+                                        onTextLayout = { cellFeed?.onTextLayout?.invoke(it) },
                                         modifier = Modifier.fillMaxWidth().then(
                                             if (talkBackOn) Modifier.semantics {
                                                 collectionItemInfo = CollectionItemInfo(rowIndex = rowIdx + 1, rowSpan = 1, columnIndex = colIdx, columnSpan = 1)
                                             } else Modifier
-                                        ),
+                                        ).then(cellFeed?.modifier ?: Modifier),
                                         style = TextStyle(
                                             fontSize = 13.sp,
                                             lineHeight = 19.sp,
@@ -2388,7 +2559,7 @@ private val INLINE_MARKDOWN_PATTERN: Pattern = Pattern.compile(
     "(conversation://[a-zA-Z0-9_./\\-#]+)|" +                                         // 8: Bare conversation link
     "(`([^`\\n]+)`)|" +                                                               // 9: Inline code `code`
     "(<code>(.*?)</code>)|" +                                                         // 11: HTML code <code>code</code>
-    "([$]{1,2}([^$\\n]+)[$]{1,2})|" +                                                 // 13: Inline Math $formula$
+    "((?:[$]{2}|[$](?!\\s))([^$\\n]+)(?:[$]{2}|(?<!\\s)[$](?!\\d)))|" +                                                 // 13: Inline Math $formula$
     "(\\\\\\((.*?)\\\\\\))|" +                                                        // 15: Inline Math \(formula\)
     "(\\*{3}(.+?)\\*{3})|" +                                                          // 17: Bold-Italic ***text***
     "(___([^_\\n]+)___)|" +                                                           // 19: Bold-Italic ___text___
@@ -2533,11 +2704,16 @@ fun FormattedInlineText(
         ),
         color = MaterialTheme.colorScheme.onSurface
     ),
-    isStrikethrough: Boolean = false
+    isStrikethrough: Boolean = false,
+    // the chat's text selection: this text's part number in its block (-1 = takes no part) and what goes before it
+    // when copied after the block's previous text (see rememberFeedText)
+    feedPart: Long = -1L,
+    feedJoin: String = "\n"
 ) {
     val isDark = isAppInDarkTheme()
     val density = LocalDensity.current
     val fileLinkHandler = LocalFileLinkHandler.current
+    val feedText = if (feedPart >= 0L) rememberFeedText(feedPart, feedJoin) else null
 
     val result = remember(text, isStrikethrough, isDark, density, fileLinkHandler) {
         MarkdownTextCache.getOrCompute(text, isStrikethrough, isDark, density, fileLinkHandler)
@@ -2554,7 +2730,8 @@ fun FormattedInlineText(
             text = result.annotatedString,
             inlineContent = result.inlineContent,
             style = resolvedStyle,
-            modifier = modifier
+            onTextLayout = { feedText?.onTextLayout?.invoke(it) },
+            modifier = if (feedText != null) modifier.then(feedText.modifier) else modifier
         )
     }
 }
@@ -3092,6 +3269,146 @@ private fun parseErrorPayloadToBlock(raw: String): MarkdownBlock.AgentError {
     )
 }
 
+private val DETAILS_OPEN_TAG = Regex("^\\s*<details(\\s[^>]*)?>", RegexOption.IGNORE_CASE)
+private val DETAILS_TAG = Regex("<(/?)details(\\s[^>]*)?>", RegexOption.IGNORE_CASE)
+private val DETAILS_OPEN_ATTR = Regex("(^|\\s)open(\\s|=|$)", RegexOption.IGNORE_CASE)
+private val SUMMARY_BLOCK = Regex("^<summary(?:\\s[^>]*)?>([\\s\\S]*?)</summary>", RegexOption.IGNORE_CASE)
+private val SUMMARY_LINE = Regex("^<summary(?:\\s[^>]*)?>(.*)", RegexOption.IGNORE_CASE)
+private val INLINE_HTML_TAG = Regex("</?[a-zA-Z][^>]*>")
+
+private val FOOTNOTE_DEF = Regex("^\\[\\^([^\\]\\s]+)\\]:\\s?(.*)$")
+private val FOOTNOTE_REF = Regex("\\[\\^([^\\]\\s]+)\\](?!:)")
+private const val SUPERSCRIPT_DIGITS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+
+/**
+ * Markdown footnotes: each `[^label]: text` definition (with its indented continuation lines) leaves the text, each
+ * `[^label]` reference becomes a superscript number (in order of first use), and the definitions follow at the end as
+ * a numbered list under a rule. Code fences are left as they are; text without definitions comes back unchanged.
+ */
+internal fun resolveFootnotes(text: String): String {
+    if (!text.contains("[^")) return text
+    val defs = LinkedHashMap<String, StringBuilder>()
+    val body = ArrayList<String>()
+    var inFence = false
+    var current: StringBuilder? = null
+    for (line in text.lines()) {
+        if (line.trimStart().startsWith("```")) {
+            inFence = !inFence
+            current = null
+            body.add(line)
+            continue
+        }
+        if (!inFence) {
+            val def = FOOTNOTE_DEF.find(line)
+            if (def != null) {
+                current = StringBuilder(def.groupValues[2].trim()).also { defs[def.groupValues[1]] = it }
+                continue
+            }
+            if (current != null && line.isNotBlank() && (line.startsWith("    ") || line.startsWith("\t"))) {
+                current.append(' ').append(line.trim())
+                continue
+            }
+            current = null
+        }
+        body.add(line)
+    }
+    if (defs.isEmpty()) return text
+    val order = ArrayList<String>()
+    inFence = false
+    val out = body.map { line ->
+        when {
+            line.trimStart().startsWith("```") -> { inFence = !inFence; line }
+            inFence -> line
+            else -> FOOTNOTE_REF.replace(line) { r ->
+                val label = r.groupValues[1]
+                if (label !in defs) r.value
+                else {
+                    if (label !in order) order.add(label)
+                    (order.indexOf(label) + 1).toString().map { SUPERSCRIPT_DIGITS[it - '0'] }.joinToString("")
+                }
+            }
+        }
+    }
+    defs.keys.filter { it !in order }.forEach { order.add(it) }
+    return out.joinToString("\n").trimEnd() + "\n\n---\n\n" +
+        order.mapIndexed { n, label -> "${n + 1}. ${defs[label]}" }.joinToString("\n")
+}
+
+/** [s] with the text inside `inline code` blanked (same length, so positions still match). */
+private fun maskInlineCode(s: String): String {
+    if (s.indexOf('`') < 0) return s
+    val out = StringBuilder(s)
+    var inCode = false
+    for (k in s.indices) {
+        if (s[k] == '`') inCode = !inCode
+        else if (inCode) out.setCharAt(k, ' ')
+    }
+    return out.toString()
+}
+
+/** Runs of white space in a `<details>` summary (made once, not per block). */
+private val SUMMARY_SPACES = Regex("\\s+")
+
+/** A `<details>` block read by [parseDetailsAt]: the block, the line after it, and text that followed `</details>`. */
+internal class DetailsParse(val block: MarkdownBlock.Details, val next: Int, val trailing: String)
+
+/**
+ * The `<details>` block opening at [lines][start]. It ends at its own `</details>`: nested blocks are counted (and kept
+ * in the body, which is drawn as markdown again) and tags inside code fences don't count. It is open only when its
+ * tag says `open`. The `<summary>` may share the line with `<details>` or span lines; text after `</details>` on the
+ * same line comes back as [DetailsParse.trailing]. Unclosed (still streaming): the rest of the text is its body.
+ */
+internal fun parseDetailsAt(lines: List<String>, start: Int): DetailsParse {
+    val open = DETAILS_OPEN_TAG.find(lines[start])
+    val defaultOpen = open?.groupValues?.get(1)?.let { DETAILS_OPEN_ATTR.containsMatchIn(it) } == true
+    val inner = mutableListOf<String>()
+    var depth = 1
+    var inFence = false
+    var trailing = ""
+    var i = start
+    var segment = if (open != null) lines[start].substring(open.range.last + 1) else lines[start]
+    while (true) {
+        val fence = segment.trimStart().startsWith("```")
+        if (inFence || fence) {
+            if (fence) inFence = !inFence
+            inner.add(segment)
+        } else {
+            var cut = -1
+            // a tag written as `code` ("use `<details>` for…") is text, not a block
+            for (m in DETAILS_TAG.findAll(maskInlineCode(segment))) {
+                if (m.groupValues[1].isEmpty()) depth++ else depth--
+                if (depth == 0) {
+                    cut = m.range.first
+                    trailing = segment.substring(m.range.last + 1)
+                    break
+                }
+            }
+            if (cut >= 0) {
+                inner.add(segment.substring(0, cut))
+                i++
+                break
+            }
+            inner.add(segment)
+        }
+        i++
+        if (i >= lines.size) break
+        segment = lines[i]
+    }
+    var body = inner.joinToString("\n").trimStart()
+    var summary = L.common.details
+    val block = SUMMARY_BLOCK.find(body)
+    if (block != null) {
+        summary = block.groupValues[1]
+        body = body.substring(block.range.last + 1)
+    } else SUMMARY_LINE.find(body.lineSequence().first())?.let { m ->
+        // an unclosed <summary>: its line is the title
+        summary = m.groupValues[1]
+        body = body.substringAfter('\n', "")
+    }
+    summary = summary.replace(INLINE_HTML_TAG, "").replace(SUMMARY_SPACES, " ").trim().ifBlank { L.common.details }
+    return DetailsParse(MarkdownBlock.Details(summary = summary, body = body.trim(), defaultOpen = defaultOpen), i, trailing)
+}
+
 fun parseMarkdownBlocks(
     rawText: String,
     toolCalls: List<ai.antigem.domain.model.ToolCall> = emptyList()
@@ -3103,7 +3420,8 @@ fun parseMarkdownBlocks(
         rawText.replace(CHAT_TITLE_REGEX, "").replace(INFLIGHT_CHAT_TITLE_REGEX, "")
     } else rawText
 
-    val lines = cleanedText.lines()
+    // footnotes: [^1] references become superscript numbers, their definitions a numbered list at the end
+    val lines = resolveFootnotes(cleanedText).lines()
     var i = 0
 
     while (i < lines.size) {
@@ -3369,24 +3687,14 @@ fun parseMarkdownBlocks(
             continue
         }
 
-        // 4. <details> and <summary> Collapsible Sections
-        if (line.trimStart().startsWith("<details", ignoreCase = true)) {
-            val isOpen = line.contains("open", ignoreCase = true)
-            var summary = L.common.details
-            val bodyLines = mutableListOf<String>()
-            i++
-
-            while (i < lines.size && !lines[i].trimStart().startsWith("</details>", ignoreCase = true)) {
-                val currLine = lines[i]
-                if (currLine.trimStart().startsWith("<summary>", ignoreCase = true)) {
-                    summary = currLine.replace(Regex("</?summary>", RegexOption.IGNORE_CASE), "").trim()
-                } else {
-                    bodyLines.add(currLine)
-                }
-                i++
-            }
-            result.add(MarkdownBlock.Details(summary = summary, body = bodyLines.joinToString("\n").trim(), defaultOpen = isOpen))
-            i++
+        // 4. <details> and <summary> Collapsible Sections (nested ones stay in the body; see parseDetailsAt)
+        if (DETAILS_OPEN_TAG.containsMatchIn(line)) {
+            val details = parseDetailsAt(lines, i)
+            result.add(details.block)
+            i = details.next
+            // text after </details> on its line is markdown of its own (without the reply's tool calls: that parse would
+            // add every card it did not place again)
+            if (details.trailing.isNotBlank()) result.addAll(parseMarkdownBlocks(details.trailing))
             continue
         }
 

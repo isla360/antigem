@@ -55,7 +55,7 @@ jobs:
       - name: Prepare netcap pin or bundle fallback
         run: |
           if [ -f scripts/netcap_release/netcap_release.sh ]; then
-            if ! NETCAP_REPO=SantoshKurmi/antigem GH_TOKEN="${{ github.token }}" bash scripts/netcap_release/netcap_release.sh pin; then
+            if ! NETCAP_REPO=antigem/antigem GH_TOKEN="${{ github.token }}" bash scripts/netcap_release/netcap_release.sh pin; then
               echo "netcap pin unavailable; falling back to -Pnetcap=bundle"
               echo "ORG_GRADLE_PROJECT_netcap=bundle" >> "$GITHUB_ENV"
             fi

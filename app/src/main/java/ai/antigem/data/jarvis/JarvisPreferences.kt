@@ -118,7 +118,8 @@ object JarvisPreferences {
      * jarvis_speak listen_after, and a question always counts), "always" (after every answer while you are talking to
      * it) or "never" (only jarvis_ask still listens).
      */
-    val listenAfter = pref("listen_after", "auto")
+    val listenAfter = pref("listen_after", "never")
+    private val manualListenMigrated = pref("manual_listen_migrated_v207", false)
     /** How long the microphone waits for a reply after Jarvis spoke; no word at all in this time closes it (seconds). */
     val followUpSeconds = pref("follow_up_s", 8)
     /**
@@ -230,15 +231,19 @@ object JarvisPreferences {
     val floating = pref("floating", false)
     /** The floating orb was dragged onto ✕: hidden until the user talks to Jarvis in the app again. */
     val floatingHidden = pref("floating_hidden", false)
-    /** 3D Companion Avatar & resizable floating chat window (default on). */
+    /** 2D/3D Companion Avatar & resizable floating chat window (default on). */
     val avatar3dEnabled = pref("avatar3d_enabled", true)
-    /** 3D Avatar theme: "cyan", "violet", "emerald", "gold". */
+    /** Companion Avatar theme: "cyan", "violet", "emerald", "gold". */
     val avatar3dTheme = pref("avatar3d_theme", "cyan")
-    /** 3D Avatar size: "small", "normal", "large". */
+    /** Companion Avatar size: "small", "normal", "large". */
     val avatar3dSize = pref("avatar3d_size", "normal")
     /** Persisted floating chat window size in dp. */
     val floatingChatWidthDp = pref("floating_chat_w_dp", 340f)
     val floatingChatHeightDp = pref("floating_chat_h_dp", 500f)
+    /** The user's own picture instead of the robot face ([JarvisAvatar]); off = the robot. The pictures stay when off. */
+    val avatarEnabled = pref("avatar_enabled", false)
+    /** How much of the orb's disc the custom picture fills (0.6 … 1, 1 = up to the ring). */
+    val avatarScale = pref("avatar_scale", 1f)
 
     // ---- state kept between launches
     /** Hands-free mode (microphone service) was switched on. */
@@ -261,7 +266,12 @@ object JarvisPreferences {
         val p = context.applicationContext.getSharedPreferences("jarvis_prefs", Context.MODE_PRIVATE)
         sp = p
         all.forEach { it.load(p) }
+        if (!manualListenMigrated.value) {
+            listenAfter.set("never")
+            manualListenMigrated.set(true)
+        }
         _chatIds.value = p.getStringSet("chat_ids", emptySet())?.toSet().orEmpty()
+        JarvisAvatar.init(context)
     }
 
     @Synchronized
