@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -103,6 +104,9 @@ import ai.antigem.i18n.L
 import ai.antigem.ui.settings.search.searchTarget
 import ai.antigem.ui.settings.search.SearchableSetting
 import ai.antigem.ui.settings.search.searchableSetting
+import ai.antigem.ui.components.LocalTalkBackOn
+import ai.antigem.ui.components.a11yMinTouchTarget
+import ai.antigem.ui.components.talkBackFocusMark
 
 /**
  * The Settings pages. A new entry is found by Settings search on its own (title and subtitle). A new ROW on any page is
@@ -185,7 +189,12 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     TERMUX_API({ "Termux:API" }, { L.settings.dialog.howTermuxApiCommandsAreHandled }),
     X11_DESKTOP({ L.settings.dialog.x11Desktop }, { L.settings.dialog.linuxDesktopAppsWithTermuxX11 }),
     UPDATES({ L.settings.dialog.updates }, { L.settings.dialog.betaUpdatesAndHowOftenAntigem }),
+    /** Unlocked by tapping the version in About 7 times (ai.antigem.data.debug.DeveloperOptions). */
+    DEVELOPER({ L.settings.developer.title }, { L.settings.developer.subtitle }),
+    DEV_LOGS({ L.settings.developer.logsTitle }, { L.settings.developer.logsSubtitle }),
+    DEV_RUNTIME({ L.settings.developer.runtimeTitle }, { L.settings.developer.runtimeSubtitle }),
     TROUBLESHOOT({ L.settings.dialog.troubleshoot }, { L.settings.dialog.troubleshootSubtitle }),
+    DONATE({ L.settings.dialog.donate }, { L.settings.dialog.donateSubtitle }),
     CHANGELOG({ L.settings.dialog.whatsNew }, { L.settings.dialog.everyAntigemVersionAndWhatChanged }),
     ABOUT({ L.settings.dialog.aboutInfo }, { L.settings.dialog.appVersionPackageDetailsAndBridge });
     val title: String get() = titleText()
@@ -223,6 +232,7 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
         CHANGELOG -> ABOUT
         LANGUAGE_TEXTS -> LANGUAGE
         PET_EDIT, PET_STORE -> PETS
+        DIAGNOSTICS, DEV_LOGS, DEV_RUNTIME -> DEVELOPER
         else -> if (jarvisPage != null) JARVIS else MAIN
     }
 }
@@ -238,6 +248,32 @@ private val TERMUX_ONLY_SECTIONS = setOf(
 /** The Ubuntu chroot is this phone's runtime (not server mode): Termux-only pages show a notice instead. */
 private fun chrootRunsPhone(): Boolean =
     !ai.antigem.data.preferences.AuthPreferences.currentRemoteMode && ai.antigem.data.local.chroot.ChrootManager.isActiveNow()
+
+/**
+ * Search opened a result. [page]: that result's page while it is open (Back there goes back to the results; null while
+ * the results show again). The rest is the page search was opened from, as it was: it comes back when search closes,
+ * so Back goes result → results → where the search started (not to the result's page left under the results).
+ */
+private data class SearchReturn(
+    val page: SettingsSection?,
+    val from: SettingsSection,
+    val claudePage: ai.antigem.ui.claude.ClaudeSettingsPage,
+    val openCodePage: ai.antigem.ui.opencode.OpenCodeSettingsPage,
+    val codexPage: ai.antigem.ui.codex.CodexSettingsPage,
+    val dshPage: ai.antigem.ui.dsh.DshSettingsPage,
+    val petEditId: String,
+)
+
+/** This page is [page], or Back leads from it to [page] (a page opened from it, or from one of those). */
+private fun SettingsSection.leadsBackTo(page: SettingsSection): Boolean {
+    var s = this
+    repeat(10) {
+        if (s == page) return true
+        if (s == SettingsSection.MAIN) return false
+        s = s.parent
+    }
+    return false
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -433,8 +469,13 @@ fun SettingsDialog(
 
     // ---- search: open over the pages; a result opens its page, and Back from there comes back to the results
     var searchOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    var searchQuery by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    var searchReturn by remember { mutableStateOf<SettingsSection?>(null) }
+    // the field (text and cursor) and the results' scroll: kept here, as the search screen goes away while a result is open
+    val searchState = ai.antigem.ui.settings.search.rememberSettingsSearchState()
+    // a result opened from search: its page, and the page search was opened from (see SearchReturn)
+    var searchReturn by remember { mutableStateOf<SearchReturn?>(null) }
+    // Developer options (read once): their pages only while they are on
+    remember(context) { ai.antigem.data.debug.DeveloperOptions.init(context) }
+    val developerOn = ai.antigem.data.debug.DeveloperOptions.enabled
     // pages that can be opened now (an agent that is off has no pages)
     val searchAvailable: (SettingsSection) -> Boolean = { s ->
         when (s) {
@@ -445,13 +486,16 @@ fun SettingsDialog(
             SettingsSection.LOCAL -> ai.antigem.domain.model.AgentKind.LOCAL in enabledAgents
             SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_CLOUD, SettingsSection.AGY_VOICE,
             SettingsSection.MCP, SettingsSection.SKILLS_PLUGINS, SettingsSection.COMMANDS -> ai.antigem.domain.model.AgentKind.AGY in enabledAgents
+            // Developer options and the pages in it only while they are on
+            SettingsSection.DEVELOPER, SettingsSection.DIAGNOSTICS, SettingsSection.DEV_LOGS, SettingsSection.DEV_RUNTIME -> developerOn
+            SettingsSection.DONATE -> ai.antigem.ui.donate.Donate.enabled
             else -> true
         }
     }
     // built off the main thread when Settings opens (a few ms), again for another language or other agents
     var searchIndex by remember { mutableStateOf<ai.antigem.ui.settings.search.SettingsSearchIndex?>(null) }
     val mcpNames = mcpServers.map { it.name }
-    LaunchedEffect(ai.antigem.i18n.LanguageManager.currentId, ai.antigem.i18n.LanguageManager.version, enabledAgents, mcpNames, claude, openCode, codex, dsh) {
+    LaunchedEffect(ai.antigem.i18n.LanguageManager.currentId, ai.antigem.i18n.LanguageManager.version, enabledAgents, mcpNames, claude, openCode, codex, dsh, developerOn) {
         searchIndex = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             runCatching {
                 val search = ai.antigem.ui.settings.search.SettingsSearchData
@@ -498,21 +542,55 @@ fun SettingsDialog(
         )
     }
 
-    // Intercept system Back button
-    BackHandler(enabled = true) {
+    /** Search closes. After a result, the page search was opened from comes back as it was, not the result's page. */
+    fun closeSearch() {
+        searchReturn?.let { r ->
+            claudePage = r.claudePage
+            openCodePage = r.openCodePage
+            codexPage = r.codexPage
+            dshPage = r.dshPage
+            petEditId = r.petEditId
+            currentSection = r.from
+        }
+        searchReturn = null
+        searchOpen = false
+    }
+
+    /** Back: the system's, or the top bar's arrow. */
+    fun goBack() {
+        val r = searchReturn
         when {
-            searchOpen -> searchOpen = false
-            // a search result's page: back to the results
-            searchReturn == currentSection -> leave { searchReturn = null; searchOpen = true }
+            searchOpen -> closeSearch()
+            // a search result's page: back to the results (TalkBack goes back onto that result there)
+            r != null && r.page == currentSection -> leave {
+                searchReturn = r.copy(page = null)
+                ai.antigem.ui.settings.search.SettingsSearchNav.backToResults = true
+                searchOpen = true
+            }
+            // (a page opened from a result's page: Back walks to that page, then to the results; see the effect below)
             else -> leave {
-                searchReturn = null
                 if (currentSection != SettingsSection.MAIN) {
                     currentSection = currentSection.parent
                 } else {
+                    searchReturn = null
                     onDismiss()
                 }
             }
         }
+    }
+
+    // Intercept system Back button
+    BackHandler(enabled = true) { goBack() }
+
+    // a result's page left for a page Back doesn't lead from to it (a link to another part of Settings): the way back to
+    // the results ends there
+    LaunchedEffect(currentSection) {
+        val page = searchReturn?.page ?: return@LaunchedEffect
+        if (!currentSection.leadsBackTo(page)) searchReturn = null
+    }
+    // search opened anew on a result's page (its search button, not Back): a new search, from that page
+    LaunchedEffect(searchOpen) {
+        if (searchOpen && searchReturn?.page != null) searchReturn = null
     }
 
     val searchTalkBackOn = ai.antigem.ui.components.rememberTalkBackOn()
@@ -521,6 +599,8 @@ fun SettingsDialog(
     /** Opens a search result: its page (and sub-page), then the row scrolls into view and flashes. */
     fun openSearchResult(e: ai.antigem.ui.settings.search.SettingsIndexEntry) {
         leave {
+            // the page search was opened from, as it is now (the first result's; later results keep it)
+            val from = searchReturn ?: SearchReturn(null, currentSection, claudePage, openCodePage, codexPage, dshPage, petEditId)
             when (e.section) {
                 SettingsSection.CLAUDE_PAGE -> e.page?.let { p -> ai.antigem.ui.claude.ClaudeSettingsPage.entries.firstOrNull { it.name == p }?.let { claudePage = it } }
                 SettingsSection.OPENCODE_PAGE -> e.page?.let { p -> ai.antigem.ui.opencode.OpenCodeSettingsPage.entries.firstOrNull { it.name == p }?.let { openCodePage = it } }
@@ -532,12 +612,19 @@ fun SettingsDialog(
             val nav = ai.antigem.ui.settings.search.SettingsSearchNav
             val isPage = e.kind == ai.antigem.ui.settings.search.SettingsIndexEntry.Kind.PAGE
             nav.target = if (isPage) null else ai.antigem.ui.settings.search.SearchTarget(e.section, e.title, System.nanoTime())
-            // TalkBack: a page opened from search says its name (a row says its own once it is scrolled to)
-            @Suppress("DEPRECATION")
-            if (isPage && searchTalkBackOn) searchView.announceForAccessibility(e.title)
+            // TalkBack: a page opened from search puts TalkBack on its title once it is shown (it reads it out, and the next
+            // swipe goes into the page), or says its name if that can't be done; a row is focused once it is scrolled to
+            if (isPage && searchTalkBackOn) {
+                val pageTitle = e.title
+                searchView.postDelayed({
+                    val moved = ai.antigem.ui.components.moveTalkBackFocus(searchView, ai.antigem.ui.settings.search.SettingsSearchNav.PAGE_TITLE_MARK)
+                    @Suppress("DEPRECATION")
+                    if (!moved) searchView.announceForAccessibility(pageTitle)
+                }, 400)
+            }
             searchOpen = false
             currentSection = e.section
-            searchReturn = e.section
+            searchReturn = from.copy(page = e.section)
         }
     }
     // a target whose row never showed (a long list that only builds what is on screen) doesn't wait for ever
@@ -587,7 +674,11 @@ fun SettingsDialog(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            // TalkBack only: a page opened from search puts TalkBack here
+                            modifier = if (ai.antigem.ui.components.LocalTalkBackOn.current) {
+                                Modifier.talkBackFocusMark(ai.antigem.ui.settings.search.SettingsSearchNav.PAGE_TITLE_MARK)
+                            } else Modifier
                         )
                         if (currentSection != SettingsSection.MAIN) {
                             Text(
@@ -602,18 +693,7 @@ fun SettingsDialog(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = {
-                        if (searchReturn == currentSection) {
-                            leave { searchReturn = null; searchOpen = true }
-                        } else leave {
-                            searchReturn = null
-                            if (currentSection != SettingsSection.MAIN) {
-                                currentSection = currentSection.parent
-                            } else {
-                                onDismiss()
-                            }
-                        }
-                    }) {
+                    IconButton(onClick = { goBack() }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = L.common.back,
@@ -651,7 +731,8 @@ fun SettingsDialog(
             AnimatedContent(
                 targetState = currentSection,
                 transitionSpec = {
-                    if (targetState != initialState.parent) {
+                    // back: to the page's parent, or further up (search closing onto the page it was opened from)
+                    if (!initialState.leadsBackTo(targetState)) {
                         (slideInHorizontally { width -> width } + fadeIn(animationSpec = tween(220)))
                             .togetherWith(slideOutHorizontally { width -> -width / 4 } + fadeOut(animationSpec = tween(180)))
                     } else {
@@ -1103,11 +1184,23 @@ fun SettingsDialog(
                         cardBg = cardBg,
                         cardBorder = cardBorder
                     )
+                    SettingsSection.DEVELOPER -> DeveloperOptionsScreen(
+                        cardBg = cardBg,
+                        cardBorder = cardBorder,
+                        hudOn = isFloatingDiagnosticsEnabled,
+                        onNavigate = { currentSection = it },
+                        // turned off: the page is gone, back to the main list
+                        onTurnedOff = { currentSection = SettingsSection.MAIN },
+                        onCloseSettings = onDismiss
+                    )
+                    SettingsSection.DEV_LOGS -> DeveloperLogScreen(cardBg = cardBg, cardBorder = cardBorder)
+                    SettingsSection.DEV_RUNTIME -> DeveloperRuntimeScreen(cardBg = cardBg, cardBorder = cardBorder)
                     SettingsSection.TROUBLESHOOT -> TroubleshootScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
                         onNavigate = { currentSection = it }
                     )
+                    SettingsSection.DONATE -> ai.antigem.ui.donate.DonatePage(cardBg = cardBg, cardBorder = cardBorder)
                 }
             }
         }
@@ -1129,11 +1222,10 @@ fun SettingsDialog(
                     .windowInsetsPadding(WindowInsets.imeAnimationTarget)
             ) {
                 ai.antigem.ui.settings.search.SettingsSearchScreen(
-                    query = searchQuery,
-                    onQueryChange = { searchQuery = it },
+                    state = searchState,
                     index = searchIndex,
                     onOpen = { openSearchResult(it) },
-                    onClose = { searchOpen = false }
+                    onClose = { closeSearch() }
                 )
             }
         }
@@ -1320,9 +1412,7 @@ private fun MainSettingsMenu(
                 if (chrootRunsPhone()) rememberX11Row(onNavigate)
                 else row(SettingsSection.TERMUX_SUPPORT, Icons.Outlined.Cable, c.accentIndigo),
                 // Utilities only shows once it has something in it (its old items are rows of their own now)
-                if (utilityRows(onNavigate).isNotEmpty()) row(SettingsSection.UTILITIES, Icons.Outlined.Handyman, c.accentTeal) else null,
-                row(SettingsSection.DIAGNOSTICS, Icons.Outlined.Speed, c.success,
-                    if (isFloatingDiagnosticsEnabled) L.settings.dialog.hudOn else null, if (isFloatingDiagnosticsEnabled) QuotaGreen else null)
+                if (utilityRows(onNavigate).isNotEmpty()) row(SettingsSection.UTILITIES, Icons.Outlined.Handyman, c.accentTeal) else null
             ),
             listOfNotNull(
                 // backups are of the phone's own Linux environment, so only with it installed and not in server mode
@@ -1330,10 +1420,17 @@ private fun MainSettingsMenu(
                     row(SettingsSection.BACKUPS, Icons.Outlined.Backup, c.info) else null,
                 row(SettingsSection.DATA_PROTECTION, Icons.Outlined.Security, c.success)
             ),
-            listOf(
+            listOfNotNull(
                 row(SettingsSection.UPDATES, Icons.Outlined.SystemUpdateAlt, c.info),
                 row(SettingsSection.TROUBLESHOOT, Icons.Outlined.HealthAndSafety, c.warning),
-                row(SettingsSection.ABOUT, Icons.Outlined.Info, c.accentAlt, "v${BuildConfig.VERSION_NAME}")
+                row(SettingsSection.ABOUT, Icons.Outlined.Info, c.accentAlt, "v${BuildConfig.VERSION_NAME}"),
+                // unlocked in About (the version, 7 taps); Diagnostics & Performance is in it
+                if (ai.antigem.data.debug.DeveloperOptions.enabled) row(SettingsSection.DEVELOPER, Icons.Outlined.DeveloperMode, c.accentIndigo,
+                    if (isFloatingDiagnosticsEnabled) L.settings.dialog.hudOn else null, if (isFloatingDiagnosticsEnabled) QuotaGreen else null) else null
+            ),
+            // only once the donate link is public (always in debug builds)
+            listOfNotNull(
+                if (ai.antigem.ui.donate.Donate.enabled) row(SettingsSection.DONATE, Icons.Outlined.FavoriteBorder, c.accentPink) else null
             )
         )
     )
@@ -1738,13 +1835,13 @@ private fun TermuxApiModeOption(
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .alpha(if (enabled) 1f else 0.55f)
-            .clickable(enabled = enabled, onClick = onClick),
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
         shape = RoundedCornerShape(10.dp),
         color = if (selected) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, if (selected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
     ) {
         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(selected = selected, onClick = onClick, enabled = enabled, colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta))
+            RadioButton(selected = selected, onClick = onClick, enabled = enabled, colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta), modifier = Modifier.mergedIntoRow())
             Spacer(modifier = Modifier.width(8.dp))
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2044,8 +2141,9 @@ private fun AppearanceSubScreen(
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
+                                .a11yMinTouchTarget(LocalTalkBackOn.current)
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { onSetChatFontScale(scale) },
+                                .selectable(selected = isSelected, role = Role.RadioButton) { onSetChatFontScale(scale) },
                             shape = RoundedCornerShape(8.dp),
                             color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
@@ -2189,8 +2287,9 @@ private fun AppearanceSubScreen(
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .a11yMinTouchTarget(LocalTalkBackOn.current)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onSetGroupStepsMin(n) },
+                                    .selectable(selected = isSelected, role = Role.RadioButton) { onSetGroupStepsMin(n) },
                                 shape = RoundedCornerShape(8.dp),
                                 color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
@@ -2506,8 +2605,9 @@ private fun AppearanceSubScreen(
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .a11yMinTouchTarget(LocalTalkBackOn.current)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onSetFloatingSwitcherAutoCollapseSec(sec) },
+                                    .selectable(selected = isSelected, role = Role.RadioButton) { onSetFloatingSwitcherAutoCollapseSec(sec) },
                                 shape = RoundedCornerShape(8.dp),
                                 color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
@@ -2632,7 +2732,7 @@ private fun AppearanceSubScreen(
                                             }
                                         },
                                         enabled = itemOrderIndex > 0,
-                                        modifier = Modifier.size(26.dp)
+                                        modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(26.dp)
                                     ) {
                                         Icon(Icons.Outlined.ExpandLess, contentDescription = L.settings.dialog.moveUp, modifier = Modifier.size(16.dp))
                                     }
@@ -2647,7 +2747,7 @@ private fun AppearanceSubScreen(
                                             }
                                         },
                                         enabled = itemOrderIndex < currentItems.size - 1,
-                                        modifier = Modifier.size(26.dp)
+                                        modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(26.dp)
                                     ) {
                                         Icon(Icons.Outlined.ExpandMore, contentDescription = L.settings.dialog.moveDown, modifier = Modifier.size(16.dp))
                                     }
@@ -2777,7 +2877,7 @@ private fun AppearanceSubScreen(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                .selectable(selected = isAntiTerm, role = Role.RadioButton) {
                                     terminalLauncherStyle = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
                                     ai.antigem.data.preferences.TerminalLauncherManager.applyLauncherSetting(
                                         context = context,
@@ -2825,6 +2925,7 @@ private fun AppearanceSubScreen(
 
                                 RadioButton(
                                     selected = isAntiTerm,
+                                    modifier = Modifier.mergedIntoRow(),
                                     onClick = {
                                         terminalLauncherStyle = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
                                         ai.antigem.data.preferences.TerminalLauncherManager.applyLauncherSetting(
@@ -2854,7 +2955,7 @@ private fun AppearanceSubScreen(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                .selectable(selected = isTermux, role = Role.RadioButton) {
                                     terminalLauncherStyle = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX
                                     ai.antigem.data.preferences.TerminalLauncherManager.applyLauncherSetting(
                                         context = context,
@@ -2905,6 +3006,7 @@ private fun AppearanceSubScreen(
 
                                 RadioButton(
                                     selected = isTermux,
+                                    modifier = Modifier.mergedIntoRow(),
                                     onClick = {
                                         terminalLauncherStyle = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX
                                         ai.antigem.data.preferences.TerminalLauncherManager.applyLauncherSetting(
@@ -3108,7 +3210,7 @@ private fun ChatHeaderIconsCard(
                                         }
                                     },
                                     enabled = index > 0,
-                                    modifier = Modifier.size(26.dp)
+                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(26.dp)
                                 ) {
                                     Icon(Icons.Outlined.ExpandLess, contentDescription = L.settings.dialog.moveUp, modifier = Modifier.size(16.dp))
                                 }
@@ -3121,7 +3223,7 @@ private fun ChatHeaderIconsCard(
                                         }
                                     },
                                     enabled = index < currentItems.size - 1,
-                                    modifier = Modifier.size(26.dp)
+                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(26.dp)
                                 ) {
                                     Icon(Icons.Outlined.ExpandMore, contentDescription = L.settings.dialog.moveDown, modifier = Modifier.size(16.dp))
                                 }
@@ -3219,7 +3321,7 @@ private fun McpSubScreen(
                         )
                         IconButton(
                             onClick = onClearStatus,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(24.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
@@ -3975,7 +4077,7 @@ private fun McpSubScreen(
                 )
                 IconButton(
                     onClick = onClearStatus,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(22.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
@@ -4943,12 +5045,43 @@ private fun TerminalSubScreen(
                     )
                 }
 
-                // The theme's wallpaper (or the user's picture) behind the terminal's text
+                // The app theme's colors in the terminal, or (off, the default) Termux's own black look
+                val terminalAppTheme = ai.antigem.theme.ThemeTerminal.useAppTheme
+                Row(
+                    modifier = Modifier.searchableSetting(
+                        SettingsSection.TERMINAL, L.settings.dialog.terminalUseAppTheme, hint = L.settings.dialog.terminalUseAppThemeHint,
+                        keywords = "colors colours black termux original background palette"
+                    ).fillMaxWidth().toggleRowSemantics(terminalAppTheme, { ai.antigem.theme.ThemeTerminal.changeUseAppTheme(it) }),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(L.settings.dialog.terminalUseAppTheme, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = L.settings.dialog.terminalUseAppThemeHint,
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                    }
+                    Switch(
+                        checked = terminalAppTheme,
+                        modifier = Modifier.mergedIntoRow(),
+                        onCheckedChange = { ai.antigem.theme.ThemeTerminal.changeUseAppTheme(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = ClaudeTerracotta
+                        )
+                    )
+                }
+
+                // The theme's wallpaper (or the user's picture) behind the terminal's text: only with the app theme
                 Row(
                     modifier = Modifier.searchableSetting(
                         SettingsSection.TERMINAL, L.settings.dialog.wallpaperInTheTerminal, hint = L.settings.dialog.theThemesWallpaperOrYourPicture,
                         keywords = "background picture image"
-                    ).fillMaxWidth().toggleRowSemantics(ai.antigem.theme.ChatWallpaper.inTerminal, { ai.antigem.theme.ChatWallpaper.changeInTerminal(it) }),
+                    ).fillMaxWidth().graphicsLayer { alpha = if (terminalAppTheme) 1f else 0.45f }
+                        .toggleRowSemantics(ai.antigem.theme.ChatWallpaper.inTerminal, { ai.antigem.theme.ChatWallpaper.changeInTerminal(it) }, enabled = terminalAppTheme),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -4963,6 +5096,7 @@ private fun TerminalSubScreen(
                     }
                     Switch(
                         checked = ai.antigem.theme.ChatWallpaper.inTerminal,
+                        enabled = terminalAppTheme,
                         modifier = Modifier.mergedIntoRow(),
                         onCheckedChange = { ai.antigem.theme.ChatWallpaper.changeInTerminal(it) },
                         colors = SwitchDefaults.colors(
@@ -5441,7 +5575,7 @@ private fun BackupsSubScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                            modifier = Modifier.height(36.dp)
+                            modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).height(36.dp)
                         ) {
                             Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -5639,6 +5773,8 @@ private fun BackupsSubScreen(
                         fontSize = 12.5.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
                     )
+                    // what it holds and what it doesn't: people expect "backup" to mean the whole app
+                    BackupNote(L.settings.dialog.thisSavesOnlyTheLinuxSide, icon = Icons.Outlined.Info)
                     // the folder it is saved in: any folder of the phone's storage or SD card
                     Row(
                         modifier = Modifier
@@ -5762,9 +5898,9 @@ private fun BackupSectionLabel(text: String) {
     )
 }
 
-/** Small neutral note row (lock icon + text) used for the "keep this file private" hint. */
+/** Small neutral note row (icon + text): the "keep this file private" hint (lock) or what a backup leaves out (info). */
 @Composable
-internal fun BackupNote(text: String) {
+internal fun BackupNote(text: String, icon: ImageVector = Icons.Outlined.Lock) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -5775,7 +5911,7 @@ internal fun BackupNote(text: String) {
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Icon(
-            imageVector = Icons.Outlined.Lock,
+            imageVector = icon,
             contentDescription = null,
             tint = ai.antigem.theme.AppColors.warning,
             modifier = Modifier.size(15.dp).padding(top = 1.dp)
@@ -6887,7 +7023,7 @@ private fun ScriptExecutionDialog(
                     }
 
                     if (!isRunning) {
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = onDismiss, modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)) {
                             Icon(Icons.Default.Close, contentDescription = L.common.close, modifier = Modifier.size(18.dp))
                         }
                     }
@@ -7090,7 +7226,7 @@ private fun CommandExecutionDialog(
                     }
 
                     if (!isRunning) {
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = onDismiss, modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)) {
                             Icon(Icons.Default.Close, contentDescription = L.common.close, modifier = Modifier.size(18.dp))
                         }
                     }
@@ -7566,7 +7702,7 @@ private fun CommandsSubScreen(
                 }
                 IconButton(
                     onClick = onRefreshSecurityAndProjects,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(36.dp)
                 ) {
                     if (isGlobalSettingsLoading) {
                         CircularProgressIndicator(
@@ -7696,7 +7832,7 @@ private fun CommandsSubScreen(
             }
             IconButton(
                 onClick = onRefreshSecurityAndProjects,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(36.dp)
             ) {
                 if (isGlobalSettingsLoading || isProjectsLoading) {
                     CircularProgressIndicator(
@@ -7750,7 +7886,7 @@ private fun CommandsSubScreen(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable { onSetGlobalArtifactReviewMode("ARTIFACT_REVIEW_MODE_TURBO") },
+                    .selectable(selected = isAutoReview, role = Role.RadioButton) { onSetGlobalArtifactReviewMode("ARTIFACT_REVIEW_MODE_TURBO") },
                 shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = if (isAutoReview) ClaudeTerracotta.copy(alpha = 0.08f) else cardBg
@@ -7776,7 +7912,7 @@ private fun CommandsSubScreen(
                             selected = isAutoReview,
                             onClick = { onSetGlobalArtifactReviewMode("ARTIFACT_REVIEW_MODE_TURBO") },
                             colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta),
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(18.dp).mergedIntoRow()
                         )
                     }
                     Spacer(modifier = Modifier.height(4.dp))
@@ -7794,7 +7930,7 @@ private fun CommandsSubScreen(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable { onSetGlobalArtifactReviewMode("ARTIFACT_REVIEW_MODE_ALWAYS") },
+                    .selectable(selected = isAlwaysReview, role = Role.RadioButton) { onSetGlobalArtifactReviewMode("ARTIFACT_REVIEW_MODE_ALWAYS") },
                 shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = if (isAlwaysReview) ClaudeTerracotta.copy(alpha = 0.08f) else cardBg
@@ -7820,7 +7956,7 @@ private fun CommandsSubScreen(
                             selected = isAlwaysReview,
                             onClick = { onSetGlobalArtifactReviewMode("ARTIFACT_REVIEW_MODE_ALWAYS") },
                             colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta),
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(18.dp).mergedIntoRow()
                         )
                     }
                     Spacer(modifier = Modifier.height(4.dp))
@@ -7897,7 +8033,7 @@ private fun CommandsSubScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable {
+                    .selectable(selected = isSelected, role = Role.RadioButton) {
                         when (presetKey) {
                             "DEFAULT" -> {
                                 customExpanded = false
@@ -7952,7 +8088,7 @@ private fun CommandsSubScreen(
                                 }
                             },
                             colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta),
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(20.dp).mergedIntoRow()
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
@@ -8310,7 +8446,7 @@ private fun CommandsSubScreen(
 
                                 IconButton(
                                     onClick = { onRemovePermissionRule(rule.rawString) },
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.DeleteOutline,
@@ -8339,8 +8475,9 @@ private fun CommandsSubScreen(
                                     Surface(
                                         modifier = Modifier
                                             .weight(1f)
+                                            .a11yMinTouchTarget(LocalTalkBackOn.current)
                                             .clip(RoundedCornerShape(8.dp))
-                                            .clickable {
+                                            .selectable(selected = isSelected, role = Role.RadioButton) {
                                                 if (!isSelected) {
                                                     onChangePermissionRuleDecision(rule.rawString, decKey)
                                                 }
@@ -8750,7 +8887,7 @@ private fun AddPermissionRuleDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable {
+                                .selectable(selected = isSel, role = Role.RadioButton) {
                                     selectedAction = key
                                     if (patternText.isBlank() || patternText == "*") {
                                         patternText = if (key == "mcp" || key == "command") "*" else ""
@@ -8771,7 +8908,7 @@ private fun AddPermissionRuleDialog(
                                     selected = isSel,
                                     onClick = { selectedAction = key },
                                     colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta),
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(18.dp).mergedIntoRow()
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
@@ -9402,6 +9539,45 @@ private fun AboutSubScreen(
         )
     }
 
+    // Developer options: the version tapped 7 times (a toast counts down from the 3rd tap)
+    var versionTaps by remember { mutableStateOf(0) }
+    var lastVersionTap by remember { mutableStateOf(0L) }
+    val tapToast = remember { arrayOfNulls<android.widget.Toast>(1) }
+    fun toast(text: String) {
+        tapToast[0]?.cancel()
+        tapToast[0] = android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).also { it.show() }
+    }
+    fun onVersionTap() {
+        val options = ai.antigem.data.debug.DeveloperOptions
+        if (options.isOn(context)) {
+            toast(L.settings.developer.alreadyOn)
+            return
+        }
+        val now = android.os.SystemClock.uptimeMillis()
+        // a pause of a few seconds starts the count again
+        versionTaps = if (now - lastVersionTap > 3000) 1 else versionTaps + 1
+        lastVersionTap = now
+        val left = options.TAPS_TO_UNLOCK - versionTaps
+        when {
+            left <= 0 -> {
+                versionTaps = 0
+                coroutineScope.launch {
+                    val inspectorBack = options.unlock(context)
+                    toast(if (inspectorBack) "${L.settings.developer.unlocked}\n${L.settings.developer.inspectorBack}" else L.settings.developer.unlocked)
+                }
+            }
+            versionTaps >= 3 -> toast(L.settings.developer.tapsLeft(left))
+        }
+    }
+    // the easter egg: the icon tapped 5 times (it spins, gems rain, a message)
+    var iconTaps by remember { mutableStateOf(0) }
+    var lastIconTap by remember { mutableStateOf(0L) }
+    var eggOn by remember { mutableStateOf(false) }
+    // after the egg: the Gem Vault game, full screen
+    var vaultOpen by remember { mutableStateOf(false) }
+    val iconSpin = remember { androidx.compose.animation.core.Animatable(0f) }
+
+    Box(Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -9426,7 +9602,25 @@ private fun AboutSubScreen(
                     contentDescription = "AntiGem",
                     modifier = Modifier
                         .size(64.dp)
+                        .graphicsLayer { rotationZ = iconSpin.value }
                         .clip(RoundedCornerShape(16.dp))
+                        // plain taps, not a button: the easter egg stays hidden (also from TalkBack)
+                        .pointerInput(Unit) {
+                            detectTapGestures {
+                                val now = android.os.SystemClock.uptimeMillis()
+                                iconTaps = if (now - lastIconTap > 1500) 1 else iconTaps + 1
+                                lastIconTap = now
+                                if (iconTaps >= 5 && !eggOn && !vaultOpen) {
+                                    iconTaps = 0
+                                    eggOn = true
+                                    coroutineScope.launch {
+                                        iconSpin.snapTo(0f)
+                                        iconSpin.animateTo(720f, androidx.compose.animation.core.tween(1100))
+                                        iconSpin.snapTo(0f)
+                                    }
+                                }
+                            }
+                        }
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
@@ -9444,6 +9638,9 @@ private fun AboutSubScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 val variantColor = QuotaGreen
                 Surface(
+                    onClick = { onVersionTap() },
+                    // 48dp to tap (the chip itself stays small)
+                    modifier = Modifier.minimumInteractiveComponentSize(),
                     shape = RoundedCornerShape(20.dp),
                     color = variantColor.copy(alpha = 0.12f),
                     border = BorderStroke(1.dp, variantColor.copy(alpha = 0.3f))
@@ -10034,5 +10231,9 @@ private fun AboutSubScreen(
                 }
             }
         }
+    }
+    // over the page while it plays; touches pass through to the page (only the message takes a tap)
+    if (eggOn) GemRainEasterEgg(onDone = { eggOn = false; vaultOpen = true })
+    if (vaultOpen) GemVaultGame(onClose = { vaultOpen = false })
     }
 }

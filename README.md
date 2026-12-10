@@ -13,7 +13,7 @@
 [![License](https://img.shields.io/badge/License-GPLv3-blue?style=flat-square)](LICENSE)
 [![Releases](https://img.shields.io/github/v/release/antigem/antigem?style=flat-square&label=Download)](https://github.com/antigem/antigem/releases)
 
-[Download](https://github.com/antigem/antigem/releases) · [Website](https://antigem.github.io/) · [Docs & guides](https://antigem.github.io/docs/) · [Changelog](CHANGELOG.md) · [VS Code extension](https://github.com/antigem/antigem_vscode_extension) · [Plugin SDK](extension_docs/README.md) · [Discord](https://discord.gg/pJvvTDTc6G) · [WhatsApp community](https://chat.whatsapp.com/IGQX8q9zSVV0RarG70sclV)
+[Download](https://github.com/antigem/antigem/releases) · [Website](https://antigem.github.io/) · [Docs & guides](https://antigem.github.io/docs/) · [Changelog](CHANGELOG.md) · [AntiGem for PC](https://github.com/antigem/antigem_for_pc) · [Plugin SDK](extension_docs/README.md) · [Discord](https://discord.gg/pJvvTDTc6G) · [WhatsApp community](https://chat.whatsapp.com/IGQX8q9zSVV0RarG70sclV) · [Donate](https://buymemomo.com/antigem)
 
 <br>
 
@@ -133,7 +133,7 @@ Each one is the real CLI of its maker, running in the app's Linux environment. T
 
 ### Run the agents elsewhere
 
-- [**Connect to PC**](https://antigem.github.io/docs/power-features/connect-to-pc/): use the agents on your PC from the phone, with [AntiGem for VS Code](https://github.com/antigem/antigem_vscode_extension). Same chats on both.
+- [**Connect to PC**](https://antigem.github.io/docs/power-features/connect-to-pc/): use the agents on your PC from the phone, with [AntiGem for PC](https://github.com/antigem/antigem_for_pc) (a VS Code extension, or in your browser without VS Code). Same chats on both.
 - [**Server mode**](https://antigem.github.io/docs/power-features/server-mode/): run the agents on your own VPS, so they keep working while the phone sleeps. Full guide: [docs/remote-server.md](docs/remote-server.md).
 - **Cloud agents**: run [Antigravity](https://antigem.github.io/docs/agents/antigravity/) chats on a Google cloud machine.
 
@@ -179,11 +179,12 @@ The app talks to a local Go server, the bridge, which starts the agents and rela
 
 ## Building from source
 
-**Requirements:** JDK 21, the Android SDK (API 37) and Go 1.26.5 or newer for the bridge. The x86_64 build also needs the Android NDK.
+**Requirements:** JDK 21, the Android SDK (API 37), Android NDK 27.1.12297006 for the Termux terminal library and Go 1.26.5 or newer for the bridge.
 
 ```bash
 git clone https://github.com/antigem/antigem.git
 cd antigem
+git submodule update --init --depth 1 termux-am termux-terminal-emulator
 
 # Build the debug APK, or build and install it on a connected phone
 ./gradlew assembleDebug
@@ -195,6 +196,8 @@ cd antigem
 
 The APK is written to `app/build/outputs/apk/debug/`. The arm64 debug build is its own app, **AntiGem Dev** (`ai.antidev`), so it installs next to the release one. Debug builds include the Ubuntu chroot's bridge; a release build adds it with `-Pchroot=true`. `./scripts/build_all_apks.sh` builds and copies the APK to `output/` (`--release`, `--x86_64` and `--chroot` choose the build). The project layout and more: [Build from source](https://antigem.github.io/docs/developers/build-from-source/).
 
+**Your own package name, app name or icon:** the package name must be exactly 10 characters, the length of `com.termux`, or the Linux terminal and the agents break. What to change and why: [docs/change-package-name-and-icon.md](docs/change-package-name-and-icon.md).
+
 ---
 
 ## Related projects
@@ -204,7 +207,7 @@ AntiGem comes in parts that link to each other:
 | Project | What it is | Repository |
 |---|---|---|
 | **AntiGem** (Android app) | The coding agents, a Linux terminal, an editor and a browser on your phone. With **Connect to PC** it also uses the agents of a PC that runs AntiGem for VS Code. | [antigem/antigem](https://github.com/antigem/antigem) |
-| **AntiGem for VS Code** | The same agents and chat in a VS Code sidebar. Its **Connect phone** lets the app on your phone use them. | [antigem/antigem_vscode_extension](https://github.com/antigem/antigem_vscode_extension) · install: [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=santoshkurmi.antigem-vscode-extension), [Open VSX](https://open-vsx.org/extension/santoshkurmi/antigem-vscode-extension) |
+| **AntiGem for PC** | The same agents and chat on your computer: a VS Code extension, or lightweight in your browser without VS Code. Its **Connect phone** lets the app on your phone use them. | [antigem/antigem_for_pc](https://github.com/antigem/antigem_for_pc) · install: [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=santoshkurmi.antigem-vscode-extension), [Open VSX](https://open-vsx.org/extension/santoshkurmi/antigem-vscode-extension) |
 | **AntiGem Browser Bridge** (Chrome extension) | Lets agents in AntiGem for VS Code use your real Chrome. Not needed by the Android app, which has its own browser. | [antigem/antigem-browser-extension](https://github.com/antigem/antigem-browser-extension) · not in the Chrome Web Store yet: installed with *Load unpacked* from AntiGem for VS Code |
 | **AntiGem Languages** | The app's translations, made by the people who use it and downloaded from **Settings → Language → Get more languages** (the app ships only English). Also the step-by-step guide to adding or improving a language, the file format and the check every translation passes. | [antigem/antigem_languages](https://github.com/antigem/antigem_languages) |
 | **AntiGem mini apps** | The official mini apps (Habits, Pocket Notes, Sky, Gallery, Focus, Dev Toolbox, Explorer, Showcase), installed from **Mini Apps → Get apps**. Also the guide to building and publishing your own: real app sources using every SDK feature, signed `.agapp` packages, the catalog format and the `agapp.mjs publish` tool. | [antigem/antigem_mini_apps](https://github.com/antigem/antigem_mini_apps) |
@@ -217,9 +220,21 @@ Issues, ideas and pull requests are welcome. Before you open an issue, read the 
 
 **Docs and guides:** the user guide lives on the [website](https://antigem.github.io/docs/): how to install and set up AntiGem, every screen and setting, the agents, MCP, plugins, mini apps, how-to guides and troubleshooting. Its source is a separate repository, [antigem/antigem_website](https://github.com/antigem/antigem_website). The docs are new and need improvement: if you figured something out, found a page that's wrong or unclear, or want to add a guide or screenshots, please contribute there (every docs page has an **Edit this page on GitHub** link).
 
-## Analytics
+## Privacy
 
-AntiGem uses [TelemetryDeck](https://telemetrydeck.com) only to count how many people use the app. It records app opens, an anonymous install ID, session counts, and general device details (phone model, Android version, app version). It does **not** collect chats, prompts, code, files, terminal output, account emails or API keys. Debug builds are marked as test data.
+Versions before **2.0.8-beta.2** used [TelemetryDeck](https://telemetrydeck.com) to count installs and updates (never chats, prompts, code, files, account emails or API keys). From **2.0.8-beta.2** on it is removed: the app has no analytics or tracking at all and sends nothing about you or how you use it.
+
+Why? Honestly, you showed up too fast. So many of you installed AntiGem that the monthly limit of the analytics plan was used up within a few days, and the bigger plan costs more than the maintainer's monthly momo budget 🥟. So we stopped counting you and decided to just be happy you're here.
+
+## Support AntiGem
+
+AntiGem is free, open-source, has no ads and no tracking. It runs on tea, late nights, help from kind [contributors](https://github.com/antigem/antigem/graphs/contributors), and an alarming amount of electricity. Agents don't run on air — they run on electricity, and electricity (and momos) run on money.
+
+If AntiGem has saved you some time, rescued you from a laptop-less emergency, or just made coding on your phone feel unfairly cool, you can help restore the maintainer's momo budget:
+
+[![Buy Me a Momo](https://img.shields.io/badge/Buy%20Me%20a%20Momo-%F0%9F%A5%9F%20buymemomo.com%2Fantigem-FF6B8A?style=for-the-badge)](https://buymemomo.com/antigem)
+
+**Broke too?** Totally fair. Starring the repo, telling a friend about AntiGem, or reporting a bug helps just as much — no momos were harmed in this decision.
 
 ## Disclaimer
 

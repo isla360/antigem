@@ -569,7 +569,7 @@ private fun IdeTerminalViewport(
 
     Box(
         modifier = modifier
-            .background(ai.antigem.theme.AppColors.terminalBg)
+            .background(ai.antigem.theme.ThemeTerminal.bg)
             .padding(horizontal = 4.dp, vertical = 2.dp)
     ) {
         key(sessionKey) {

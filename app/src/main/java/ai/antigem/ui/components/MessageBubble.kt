@@ -211,7 +211,7 @@ fun MessageBubble(
                                 if (SafeClipboard.copy(context, "Copied Prompt", message.content)) Toast.makeText(context, L.components.messageBubble.copiedPrompt, Toast.LENGTH_SHORT).show()
                                 showUserActions = false
                             },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.ContentCopy,
@@ -229,7 +229,7 @@ fun MessageBubble(
                                 onEdit(message)
                                 showUserActions = false
                             },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Edit,
@@ -247,7 +247,7 @@ fun MessageBubble(
                                 onRetry(message)
                                 showUserActions = false
                             },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Refresh,
@@ -265,7 +265,7 @@ fun MessageBubble(
                                     onViewRawPayload?.invoke(payloadToShow)
                                     showUserActions = false
                                 },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.DataObject,
@@ -327,7 +327,7 @@ fun MessageBubble(
                                 onClick = {
                                     if (SafeClipboard.copy(context, "Copied Response", MemoryBlocks.strip(message.content))) Toast.makeText(context, L.components.messageBubble.copiedResponse, Toast.LENGTH_SHORT).show()
                                 },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.ContentCopy,
@@ -341,7 +341,7 @@ fun MessageBubble(
 
                             IconButton(
                                 onClick = { onRetry(message) },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Refresh,
@@ -356,7 +356,7 @@ fun MessageBubble(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 IconButton(
                                     onClick = { onViewRawPayload?.invoke(payloadToShow) },
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.DataObject,
@@ -371,7 +371,7 @@ fun MessageBubble(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 IconButton(
                                     onClick = onShowArtifacts,
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Layers,
@@ -530,8 +530,10 @@ fun UserMessageBubble(
                 val lineCount = remember(displayContent) { displayContent.lines().size }
                 // Keyed on the message so an edited/resent prompt always starts collapsed
                 var isTextExpanded by remember(message.id, displayContent) { mutableStateOf(false) }
-                // Measured, not guessed: wrapped lines count too, and short text never gets the toggle
-                var isTextOverflowing by remember(message.id, displayContent) { mutableStateOf(false) }
+                // Measured, not guessed: wrapped lines count too, and short text never gets the toggle. Read in the same
+                // layout pass that measures the text (see the Layout below): the bubble has its final height in its first
+                // frame (a toggle added a frame later made the chat jump when it opened or a long prompt came into view)
+                val textOverflows = remember(message.id, displayContent) { booleanArrayOf(false) }
 
                 // Slash commands that expanded (plugins, custom commands) stand out from the typed text
                 val styledContent = remember(displayContent) {
@@ -551,7 +553,9 @@ fun UserMessageBubble(
                 }
                 if (displayContent.isNotBlank() && !(audioAtts.isNotEmpty() && (displayContent == "Voice note" || displayContent == "Voice message"))) {
                     val isUserRtl = remember(displayContent) { isRtlText(displayContent) }
-                    Column {
+                    // the text, and under it the Show more / Show less toggle, placed only when the text is cut (known
+                    // while the text is measured, so both come in the same frame)
+                    androidx.compose.ui.layout.Layout(content = {
                         val userFeed = rememberFeedText(0L)
                         val userText: @Composable () -> Unit = {
                             Text(
@@ -566,13 +570,13 @@ fun UserMessageBubble(
                                 overflow = TextOverflow.Ellipsis,
                                 onTextLayout = {
                                     userFeed?.onTextLayout?.invoke(it)
-                                    if (!isTextExpanded) isTextOverflowing = it.hasVisualOverflow
+                                    if (!isTextExpanded) textOverflows[0] = it.hasVisualOverflow
                                 },
                                 modifier = userFeed?.modifier ?: Modifier
                             )
                         }
-                        if (isInFeedSelection()) userText() else SelectionContainer { userText() }
-                        if (isTextExpanded || isTextOverflowing) {
+                        Box { if (isInFeedSelection()) userText() else SelectionContainer { userText() } }
+                        Column {
                             Spacer(modifier = Modifier.height(4.dp))
                             Row(
                                 modifier = Modifier
@@ -596,6 +600,18 @@ fun UserMessageBubble(
                                     modifier = Modifier.clearAndSetSemantics { contentDescription = toggleText.replace("▲", "").replace("▼", "").trim() }
                                 )
                             }
+                        }
+                    }) { measurables, constraints ->
+                        // the text first: measuring it reports whether it is cut (onTextLayout, above)
+                        // (each child as in the Column this was: no minimum size of its own)
+                        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+                        val text = measurables[0].measure(loose)
+                        val toggle = if (isTextExpanded || textOverflows[0]) measurables[1].measure(loose) else null
+                        val width = maxOf(text.width, toggle?.width ?: 0).coerceIn(constraints.minWidth, constraints.maxWidth)
+                        val height = (text.height + (toggle?.height ?: 0)).coerceIn(constraints.minHeight, constraints.maxHeight)
+                        layout(width, height) {
+                            text.placeRelative(0, 0)
+                            toggle?.placeRelative(0, text.height)
                         }
                     }
                 }
@@ -654,7 +670,7 @@ fun UserMessageBubble(
                         if (SafeClipboard.copy(context, "Copied Prompt", message.content)) Toast.makeText(context, L.components.messageBubble.copiedPrompt, Toast.LENGTH_SHORT).show()
                         showUserActions = false
                     },
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.ContentCopy,
@@ -671,7 +687,7 @@ fun UserMessageBubble(
                         showFullPrompt = true
                         showUserActions = false
                     },
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Visibility,
@@ -704,7 +720,7 @@ fun UserMessageBubble(
                         onEdit(message)
                         showUserActions = false
                     },
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Edit,
@@ -722,7 +738,7 @@ fun UserMessageBubble(
                             onRestoreCheckpoint(message)
                             showUserActions = false
                         },
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.History,
@@ -741,7 +757,7 @@ fun UserMessageBubble(
                             onViewRawPayload?.invoke(payloadToShow)
                             showUserActions = false
                         },
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.DataObject,
@@ -797,7 +813,7 @@ fun AssistantMessageFooter(
                 onClick = {
                     if (SafeClipboard.copy(context, "Copied Response", MemoryBlocks.strip(message.content))) Toast.makeText(context, L.components.messageBubble.copiedResponse, Toast.LENGTH_SHORT).show()
                 },
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ContentCopy,
@@ -813,7 +829,7 @@ fun AssistantMessageFooter(
             var showSelectText by remember { mutableStateOf(false) }
             IconButton(
                 onClick = { showSelectText = true },
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.SelectAll,
@@ -832,7 +848,7 @@ fun AssistantMessageFooter(
             var confirmRetry by remember { mutableStateOf(false) }
             if (canRetry) IconButton(
                 onClick = { confirmRetry = true },
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Refresh,
@@ -866,7 +882,7 @@ fun AssistantMessageFooter(
                 Spacer(modifier = Modifier.width(4.dp))
                 IconButton(
                     onClick = { onViewRawPayload?.invoke(payloadToShow) },
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.DataObject,
@@ -881,7 +897,7 @@ fun AssistantMessageFooter(
                 Spacer(modifier = Modifier.width(4.dp))
                 IconButton(
                     onClick = onShowArtifacts,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Layers,

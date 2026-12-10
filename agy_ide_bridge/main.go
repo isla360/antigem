@@ -39,6 +39,7 @@ import (
 	"gemini-server/pkg/relocate"
 	"gemini-server/pkg/runlog"
 	"gemini-server/pkg/security"
+	"gemini-server/pkg/term"
 	"gemini-server/pkg/ws"
 )
 
@@ -615,6 +616,10 @@ func main() {
 	mux.HandleFunc("/api/file/delete", h.FileDeleteHandler)
 	mux.HandleFunc("/api/file/rename", h.FileRenameHandler)
 	mux.HandleFunc("/api/file/copy", h.FileCopyHandler)
+	// the browser version's Terminal panel (antigem-web only; pkg/term): shells that outlive a page reload
+	mux.HandleFunc("/api/term/ws", term.WSHandler)
+	mux.HandleFunc("/api/term/list", term.ListHandler)
+	mux.HandleFunc("/api/term/kill", term.KillHandler)
 	mux.HandleFunc("/api/search", h.FileSearchHandler)
 	mux.HandleFunc("/api/upload", h.UploadHandler)
 	mux.HandleFunc("/api/mcp/config", h.McpConfigHandler)

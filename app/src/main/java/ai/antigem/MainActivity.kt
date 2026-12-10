@@ -448,8 +448,13 @@ class MainActivity : ComponentActivity() {
             // the welcome page's "newer version" card opened the update dialog
             var setupUpdateOpen by remember { mutableStateOf(false) }
 
+            // TalkBack on: small buttons get a 48dp touch target (LocalTalkBackOn; nothing changes while it's off)
+            val talkBackOnRoot = ai.antigem.ui.components.rememberTalkBackOn()
             // chat messages divide the app text size out again (Settings → Appearance; see AppFontScale)
-            androidx.compose.runtime.CompositionLocalProvider(ai.antigem.theme.LocalAppFontScale provides appFontScale) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                ai.antigem.theme.LocalAppFontScale provides appFontScale,
+                ai.antigem.ui.components.LocalTalkBackOn provides talkBackOnRoot
+            ) {
             GeminiTheme(darkTheme = useDarkTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -552,7 +557,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         // TalkBack only: without it the native views stay as they are (no extra work when the overview opens)
-                        val talkBackOn = ai.antigem.ui.components.rememberTalkBackOn()
+                        val talkBackOn = ai.antigem.ui.components.LocalTalkBackOn.current
                         CompositionLocalProvider(
                             ai.antigem.ui.components.LocalAppFocusCoordinator provides focusCoordinator,
                             // the page overview covers the pages: their native views (terminal, editor, WebView) leave TalkBack too
@@ -1205,6 +1210,11 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
 
+                                // Developer options → CPU & processes (nothing at all while it is off)
+                                if (ai.antigem.data.debug.PerfMeter.enabled) {
+                                    ai.antigem.ui.components.PerfMeterOverlay()
+                                }
+
                                 // Floating Network Inspector Bubble (In-app draggable bubble across all screens)
                                 if (isNetworkInspectorEnabled && isFloatingNetworkInspectorEnabled) {
                                     ai.antigem.ui.components.FloatingNetworkInspectorBubble(
@@ -1225,6 +1235,13 @@ class MainActivity : ComponentActivity() {
 
                                 // another chat needs you or has finished: a small banner at the top
                                 ai.antigem.ui.attention.AttentionBanner()
+
+                                // the "Is AntiGem being good to you?" ask (Settings → Donate): after a reply finishes, days
+                                // into using the app, at most twice in all; nothing at start-up
+                                ai.antigem.ui.donate.DonateAskHost(
+                                    prefs = chatViewModel.authPreferences,
+                                    working = chatViewModel.isCurrentChatActivelyRunning
+                                )
 
                                 // Global Network Inspector Dialog
                                 if (showNetworkInspectorDialog) {

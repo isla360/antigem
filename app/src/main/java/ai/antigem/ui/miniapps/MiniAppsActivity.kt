@@ -1,7 +1,7 @@
 package ai.antigem.ui.miniapps
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import ai.antigem.SafeComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -70,7 +70,7 @@ import kotlinx.coroutines.withContext
 import ai.antigem.i18n.L
 
 /** The Mini Apps drawer: every app in ~/mini-apps as an icon grid. Tap opens, long-press for App info. */
-class MiniAppsActivity : ComponentActivity() {
+class MiniAppsActivity : SafeComponentActivity() {
     companion object {
         const val EXTRA_KEY = "miniapps_key"
         /** Debug builds: open "Get apps" with another catalog URL (testing a catalog through adb reverse). */

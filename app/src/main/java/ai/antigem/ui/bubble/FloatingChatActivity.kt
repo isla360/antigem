@@ -5,7 +5,7 @@ import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import androidx.activity.ComponentActivity
+import ai.antigem.SafeComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -37,7 +37,7 @@ import ai.antigem.ui.chat.ChatViewModelHolder
 import ai.antigem.ui.components.LocalTerminalContent
 import ai.antigem.ui.ide.IdeScreen
 
-class FloatingChatActivity : ComponentActivity() {
+class FloatingChatActivity : SafeComponentActivity() {
 
     private val chatViewModel: ChatViewModel by lazy { ChatViewModelHolder.get(application) }
 
@@ -83,8 +83,13 @@ class FloatingChatActivity : ComponentActivity() {
                 else -> isSystemDark
             }
 
+            // TalkBack on: small buttons get a 48dp touch target (LocalTalkBackOn; nothing changes while it's off)
+            val talkBackOnRoot = ai.antigem.ui.components.rememberTalkBackOn()
             // chat messages divide the app text size out again (Settings → Appearance; see AppFontScale)
-            androidx.compose.runtime.CompositionLocalProvider(ai.antigem.theme.LocalAppFontScale provides appFontScale) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                ai.antigem.theme.LocalAppFontScale provides appFontScale,
+                ai.antigem.ui.components.LocalTalkBackOn provides talkBackOnRoot
+            ) {
             GeminiTheme(darkTheme = useDarkTheme) {
                 FloatingChatWindow(
                     viewModel = chatViewModel,

@@ -118,7 +118,7 @@ fun LocalTerminalContent(
     onClose: () -> Unit,
     customSession: LocalPtySession? = null,
     showFloatingPill: Boolean = true,
-    backgroundColor: Color = ai.antigem.theme.AppColors.terminalBg,
+    backgroundColor: Color = ai.antigem.theme.ThemeTerminal.bg,
     isMaximized: Boolean = true,
     onToggleMaximize: (() -> Unit)? = null,
     onDragDelta: ((Float) -> Unit)? = null,
@@ -211,7 +211,7 @@ fun LocalTerminalContent(
                 )
                 Text(
                     text = L.components.localTerminal.restoringActiveTerminalSessions,
-                    color = ai.antigem.theme.AppColors.onTerminal(Color.LightGray, 0.7f),
+                    color = ai.antigem.theme.ThemeTerminal.on(Color.LightGray, 0.7f),
                     fontSize = 13.sp
                 )
             }
@@ -223,7 +223,7 @@ fun LocalTerminalContent(
 
     val isDialog = (view.parent as? androidx.compose.ui.window.DialogWindowProvider) != null
     // the bars' icons: white on a dark terminal, dark on a light one
-    val terminalIsLight = ai.antigem.theme.AppColors.terminalIsLight
+    val terminalIsLight = ai.antigem.theme.ThemeTerminal.isLight
     DisposableEffect(terminalIsLight) {
         val window = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
             ?: (view.context as? android.app.Activity)?.window
@@ -567,7 +567,7 @@ fun LocalTerminalContent(
                                         .width(36.dp)
                                         .height(4.dp)
                                         .clip(RoundedCornerShape(2.dp))
-                                        .background(ai.antigem.theme.AppColors.onTerminal(Color.White.copy(alpha = 0.35f)))
+                                        .background(ai.antigem.theme.ThemeTerminal.on(Color.White.copy(alpha = 0.35f)))
                                 )
                             }
                         }
@@ -590,7 +590,7 @@ fun LocalTerminalContent(
                                 text = activeTitle,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = ai.antigem.theme.AppColors.onTerminal(Color.White),
+                                color = ai.antigem.theme.ThemeTerminal.on(Color.White),
                                 maxLines = 1,
                                 modifier = Modifier.weight(1f)
                             )
@@ -598,12 +598,12 @@ fun LocalTerminalContent(
                             if (onToggleMaximize != null) {
                                 IconButton(
                                     onClick = onToggleMaximize,
-                                    modifier = Modifier.size(30.dp)
+                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(30.dp)
                                 ) {
                                     Icon(
                                         imageVector = if (isMaximized) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
                                         contentDescription = if (isMaximized) L.components.localTerminal.minimizeRestore else L.components.localTerminal.maximize,
-                                        tint = ai.antigem.theme.AppColors.onTerminal(Color.LightGray, 0.7f),
+                                        tint = ai.antigem.theme.ThemeTerminal.on(Color.LightGray, 0.7f),
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -613,7 +613,7 @@ fun LocalTerminalContent(
                             if (onRetry != null) {
                                 IconButton(
                                     onClick = onRetry,
-                                    modifier = Modifier.size(30.dp)
+                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(30.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Refresh,
@@ -627,19 +627,19 @@ fun LocalTerminalContent(
 
                             IconButton(
                                 onClick = onClose,
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(30.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = L.common.close,
-                                    tint = ai.antigem.theme.AppColors.onTerminal(Color.White),
+                                    tint = ai.antigem.theme.ThemeTerminal.on(Color.White),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
                     }
                 }
-                HorizontalDivider(color = ai.antigem.theme.AppColors.onTerminal(ai.antigem.theme.AppColors.editorText.copy(alpha = 0.1f)), thickness = 0.5.dp)
+                HorizontalDivider(color = if (ai.antigem.theme.ThemeTerminal.useAppTheme) ai.antigem.theme.ThemeTerminal.on(ai.antigem.theme.AppColors.editorText.copy(alpha = 0.1f)) else Color.White.copy(alpha = 0.1f), thickness = 0.5.dp)
             }
 
             // NATIVE TERMUX TERMINAL VIEW (Full Screen, spans from the very top pixel)
@@ -656,7 +656,7 @@ fun LocalTerminalContent(
                     .clipToBounds()
                     // the theme's wallpaper (or the user's picture) behind the terminal's text, more faded than in the
                     // chat; plain for a run's terminal and when Settings → Terminal turns it off (TEST, see ThemeExtras)
-                    .then(if (customSession == null) Modifier.terminalWallpaper(backgroundColor) else Modifier.background(backgroundColor))
+                    .then(if (customSession == null && ai.antigem.theme.ThemeTerminal.useAppTheme) Modifier.terminalWallpaper(backgroundColor) else Modifier.background(backgroundColor))
                     .padding(horizontal = 4.dp)
             ) {
                 key(activeSession.id) {
@@ -965,9 +965,9 @@ fun LocalTerminalContent(
                     .align(Alignment.TopCenter)
                     .background(
                         Brush.verticalGradient(
-                            0.0f to ai.antigem.theme.AppColors.terminalBg.copy(alpha = 0.85f),
-                            0.7f to ai.antigem.theme.AppColors.terminalBg.copy(alpha = 0.53f),
-                            1.0f to ai.antigem.theme.AppColors.terminalBg.copy(alpha = 0f)
+                            0.0f to ai.antigem.theme.ThemeTerminal.bg.copy(alpha = 0.85f),
+                            0.7f to ai.antigem.theme.ThemeTerminal.bg.copy(alpha = 0.53f),
+                            1.0f to ai.antigem.theme.ThemeTerminal.bg.copy(alpha = 0f)
                         )
                     )
             )
@@ -1061,7 +1061,7 @@ fun LocalTerminalContent(
                                                 sessionToClose = sess
                                                 isTabsMenuExpanded = false
                                             },
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(20.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Close,
@@ -1140,7 +1140,7 @@ fun LocalTerminalContent(
                 // Close / Hide Button
                 IconButton(
                     onClick = onClose,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(24.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
@@ -1353,7 +1353,7 @@ private fun ExtraKey(
         isLocked -> Color.White
         isActive -> ClaudeTerracotta
         // Termux: white keys on its black bar; a light terminal: the terminal's own (dark) text color
-        else -> ai.antigem.theme.AppColors.onTerminal(Color.White)
+        else -> ai.antigem.theme.ThemeTerminal.on(Color.White)
     }
 
     val border = when {
@@ -1466,7 +1466,7 @@ private fun TerminalTextInputBox(
                     .focusRequester(focusRequester)
             )
         }
-        IconButton(onClick = onSend, modifier = Modifier.size(40.dp)) {
+        IconButton(onClick = onSend, modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(40.dp)) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardReturn,
                 contentDescription = L.components.localTerminal.putInTheTerminalEnter,

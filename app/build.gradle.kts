@@ -159,6 +159,7 @@ android {
     namespace = "ai.antigem"
     compileSdk = 37
     compileSdkMinor = 1
+    ndkVersion = libs.versions.androidNdk.get()
     defaultConfig {
         applicationId = "ai.antigrv"
         minSdk = 24
@@ -316,7 +317,6 @@ dependencies {
   implementation(libs.androidx.webkit)
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.androidx.datastore.preferences)
-  implementation("com.telemetrydeck:kotlin-sdk:6.0.1")
 
   // Image Loading (Coil for Markdown Images and IDE Asset Viewer)
   implementation("io.coil-kt:coil-compose:2.7.0")
@@ -355,7 +355,7 @@ dependencies {
   coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
   // Termux Terminal Emulator with Native PTY Support (Terminal View is compiled from source)
-  implementation("com.github.termux.termux-app:terminal-emulator:v0.118.1")
+  implementation(project(":termux-terminal-emulator"))
   implementation("com.google.guava:listenablefuture:1.0")
 
   // Local tests: jUnit, coroutines, Android runner
@@ -552,9 +552,11 @@ tasks.named("preBuild") {
 
 
 // Bundle built-in extensions. The app-owned runtime lives in src/main/assets/browser-runtime.
+// google-flow is no longer shipped: phones that already have it keep their copy (copyAssets never deletes), new
+// installs don't get it. Its source stays in extensions/ for the runtime tests.
 val bundleBrowserExtensions by tasks.registering(Sync::class) {
     from(rootProject.file("extensions")) {
-        exclude("**/test/**", "**/node_modules/**", "**/.storage/**", "**/.antigem-state/**")
+        exclude("**/test/**", "**/node_modules/**", "**/.storage/**", "**/.antigem-state/**", "google-flow/**")
     }
     into(layout.buildDirectory.dir("generated/browserExtensionAssets/browser-extensions"))
 }

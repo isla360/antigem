@@ -113,7 +113,7 @@ func (m *Manager) handleSessionREST(w http.ResponseWriter, r *http.Request, rest
 	}
 	if subagentIDRe.MatchString(id) {
 		// a subagent's transcript ("agent-<id>") can be read, renamed and deleted (it cannot be resumed)
-		readIt := action == "history" && r.Method == http.MethodGet
+		readIt := (action == "history" || action == "tool-result") && r.Method == http.MethodGet
 		renameIt := action == "title" && r.Method == http.MethodPost
 		deleteIt := action == "" && r.Method == http.MethodDelete
 		if !readIt && !renameIt && !deleteIt {
@@ -165,6 +165,18 @@ func (m *Manager) handleSessionREST(w http.ResponseWriter, r *http.Request, rest
 			}
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "entries": entries, "next": next, "subagent": sub})
+	case action == "tool-result" && r.Method == http.MethodGet:
+		// one tool call's result line in full (a card opened whose page carried a preview, see history_preview.go)
+		raw, err := m.toolResultLine(id, r.URL.Query().Get("tool_use_id"))
+		if err != nil || raw == nil {
+			writeJSON(w, http.StatusNotFound, map[string]interface{}{"success": false, "error": "tool result not found"})
+			return
+		}
+		if r.URL.Query().Get("media") == "refs" {
+			raw = m.historyWithMediaRefs(id, raw)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"success":true,"entry":%s}`, raw)
 	case action == "history" && r.Method == http.MethodGet:
 		// full=1: everything the transcript holds so far, also while the chat's process is live (a read without
 		// attaching: export, Jarvis reading a task's reply). Without it a live process' part is left out, because an
@@ -190,6 +202,8 @@ func (m *Manager) handleSessionREST(w http.ResponseWriter, r *http.Request, rest
 		}
 		// media=refs: pictures leave the entries (prompt images become files of the chat), see history_media.go
 		mediaRefs := r.URL.Query().Get("media") == "refs"
+		// preview=1: big tool results as previews (history_preview.go)
+		previews := r.URL.Query().Get("preview") == "1"
 		plan := &historyPlan{}
 		if maxBytes >= 0 {
 			var err error
@@ -198,7 +212,18 @@ func (m *Manager) handleSessionREST(w http.ResponseWriter, r *http.Request, rest
 				return
 			}
 		}
-		m.writeHistory(w, id, plan, st, mediaRefs)
+		// tail_bytes=B[&before_off=O]: a page of the newest whole turns (up to B bytes of lines, at least one turn)
+		// before the line at file offset O; the answer says has_more and first_off (the cursor for the next page)
+		paged := false
+		if tb, err := strconv.ParseInt(r.URL.Query().Get("tail_bytes"), 10, 64); err == nil && tb > 0 {
+			before := int64(-1)
+			if bo, err := strconv.ParseInt(r.URL.Query().Get("before_off"), 10, 64); err == nil && bo >= 0 {
+				before = bo
+			}
+			plan.tail(tb, before)
+			paged = true
+		}
+		m.writeHistory(w, id, plan, st, mediaRefs, paged, previews)
 	case action == "title" && r.Method == http.MethodPost:
 		var body struct {
 			Title string `json:"title"`
@@ -476,7 +501,7 @@ func (m *Manager) handleInfo(w http.ResponseWriter, r *http.Request) {
 // writeHistory streams a /history answer: the same JSON object as before ({entries, state, model_ref, success}), but
 // written one entry at a time, so a long chat is never built in memory as a whole. A read error midway ends the
 // entries and reports success false with the error.
-func (m *Manager) writeHistory(w http.ResponseWriter, id string, plan *historyPlan, st SessionState, mediaRefs bool) {
+func (m *Manager) writeHistory(w http.ResponseWriter, id string, plan *historyPlan, st SessionState, mediaRefs, paged, previews bool) {
 	state, err := json.Marshal(st)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]interface{}{"success": false, "error": err.Error()})
@@ -497,6 +522,9 @@ func (m *Manager) writeHistory(w http.ResponseWriter, id string, plan *historyPl
 		if mediaRefs {
 			raw = m.historyWithMediaRefs(id, raw)
 		}
+		if previews {
+			raw = previewToolResults(raw)
+		}
 		if !json.Valid(raw) {
 			return nil // a damaged line is left out, as the old full read did (it could not be returned as JSON)
 		}
@@ -515,6 +543,11 @@ func (m *Manager) writeHistory(w http.ResponseWriter, id string, plan *historyPl
 		return
 	}
 	bw.WriteString(`],"success":true`)
+	if paged {
+		// page_bytes + prev_turn_bytes: what a request for one more page asks for (a turn bigger than a page budget
+		// never fitted a budget grown by a fixed step: a 12 MB reply kept the turn before it out for good)
+		fmt.Fprintf(bw, `,"has_more":%t,"first_off":%d,"page_bytes":%d,"prev_turn_bytes":%d`, plan.hasMore, plan.firstOff(), plan.pageBytes, plan.prevTurnBytes)
+	}
 	if t := m.FindTranscript(id); t != "" {
 		if fi, err := os.Stat(t); err == nil {
 			fmt.Fprintf(bw, `,"updated_at":%d,"size_bytes":%d`, fi.ModTime().UnixMilli(), fi.Size())

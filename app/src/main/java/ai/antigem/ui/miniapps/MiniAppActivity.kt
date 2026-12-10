@@ -15,7 +15,7 @@ import android.view.WindowManager
 import android.webkit.WebChromeClient
 import android.widget.FrameLayout
 import android.widget.Toast
-import androidx.activity.ComponentActivity
+import ai.antigem.SafeComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -99,7 +99,7 @@ sealed class NativeDialog {
  * pages opened with AntiGem.nav.push are [MiniAppPageActivity] in the same task, so back/swipe and the
  * slide transitions are the system's.
  */
-open class MiniAppActivity : ComponentActivity(), MiniAppHost {
+open class MiniAppActivity : SafeComponentActivity(), MiniAppHost {
     companion object {
         const val EXTRA_APP_ID = "mini_app_id"
         const val EXTRA_PATH = "mini_app_path"

@@ -22,11 +22,9 @@ jobs:
           # full history: the app's "What's new" page is generated from every commit of version.json
           fetch-depth: 0
 
-      # termux-am (termux/TermuxAm): am.apk is built from it for ai.antigem. Only this submodule: the build does not
-      # need the others (termux-api, termux-x11, antigem-vscode, antigem-chrome-extension, antigem_mini_apps,
-      # antigem_plugins).
-      - name: Fetch the termux-am submodule
-        run: git submodule update --init --depth 1 termux-am
+      # The Gradle wrappers build am.apk and the 16 KB-aligned terminal JNI library from these pinned sources.
+      - name: Fetch Termux build submodules
+        run: git submodule update --init --depth 1 termux-am termux-terminal-emulator
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
